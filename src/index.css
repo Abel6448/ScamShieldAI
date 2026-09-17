@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  --color-ink: #080B10;
+  --color-panel: #10151D;
+  --color-panel-2: #171E29;
+  --color-line: #232B38;
+  --color-line-soft: #1A212C;
+  --color-text: #E7ECF3;
+  --color-muted: #8794A6;
+  --color-faint: #56677D;
+
+  --color-brand: #33E0B4;
+  --color-brand-dim: #1F8A6E;
+  --color-brand-ink: #06110D;
+
+  --color-risk-low: #35C46C;
+  --color-risk-medium: #E8A93B;
+  --color-risk-high: #F2793A;
+  --color-risk-critical: #EF4A5C;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    background-color: var(--color-ink);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background-color: var(--color-brand);
+    color: var(--color-brand-ink);
+  }
+  * {
+    scrollbar-color: var(--color-line) transparent;
+  }
+}
+
+@layer utilities {
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-feature-settings: "tnum" 1, "zero" 1;
+  }
+  .grid-scan-bg {
+    background-image:
+      linear-gradient(to right, rgba(255,255,255,0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,0.035) 1px, transparent 1px);
+    background-size: 42px 42px;
+  }
+}
+
+@keyframes scanline {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(2000%); }
+}
+.animate-scanline {
+  animation: scanline 6s linear infinite;
+}
+
+@keyframes blink-caret {
+  0%, 45% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+.animate-caret {
+  animation: blink-caret 1s step-end infinite;
+}
