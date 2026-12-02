@@ -51,6 +51,17 @@ When configured, the Worker extracts up to two distinct public HTTP(S) URLs from
 
 The existing migration creates profiles from Supabase Auth users, private scan history, community reports, feedback, indexes, and Row Level Security policies. It has already been applied for this project; do not run it again as part of this setup. Cloud scan records keep a short preview and the structured result, not the original full message. Users can delete history from the History page. Community reports are public, but reporter identifiers are not selectable by public clients. Report submission requires a signed-in user and inserts through the publishable client under RLS.
 
+## Netlify frontend deployment
+
+The repository includes `netlify.toml` for the Vite build (`npm run build`, published from `dist`) and React Router fallback. Connect the GitHub repository to Netlify and deploy the `main` branch.
+
+The frontend needs these Netlify environment variables for the hosted services:
+
+- `VITE_API_BASE_URL`: the deployed Cloudflare Worker origin, with no trailing slash.
+- `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`: the existing Supabase project URL and publishable key, if using Supabase features.
+
+Deploy the frontend once to obtain its `netlify.app` origin, set that exact origin as the Worker `ALLOWED_ORIGIN`, and deploy the Worker. Then set `VITE_API_BASE_URL` in Netlify and trigger a new frontend deployment. Set Groq, VirusTotal, and any other private provider keys only as Cloudflare Worker secrets; never put them in Netlify frontend variables or `VITE_` variables. Update Supabase Auth redirect URLs to include the deployed frontend origin.
+
 ## Cloudflare Worker setup
 
 1. Install dependencies with `npm install`.
