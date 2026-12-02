@@ -4,6 +4,8 @@
 
 A university Design Thinking (CIA III) prototype that analyzes suspicious messages, emails, job offers, payment requests, and website links, and produces an explainable scam-risk assessment — a score, the specific indicators behind it, a plain-language explanation, and a concrete recommendation.
 
+The project now includes an optional Cloudflare Worker backend for Groq AI analysis, Supabase authentication and private scan history, and community reports. Live services require the user's own credentials; the app never claims an AI result when AI is not configured. See [docs/backend-setup.md](docs/backend-setup.md) for setup steps.
+
 ---
 
 ## Problem statement
@@ -26,13 +28,15 @@ The tool never claims certainty — every result is framed as a risk assessment,
 
 ## Features
 
-- **Analyzer** — five input types (Message, Email, Job Offer, Payment Request, Website URL), quick example content, character counting, and a full risk report per scan
-- **History** — every scan is saved locally (`localStorage`); view, delete, or clear records
-- **Analytics** — total scans, high-risk scans, average score, most common category, and two charts (by category, by risk level), with clearly labeled demo data when there's no history yet
+- **Analyzer** — six input types (Message, Email, Job Offer, Payment Request, Website URL, Other), quick examples, character counting, and an explainable risk report
+- **History** — guest scans use browser `localStorage`; signed-in AI scans can be saved privately in Supabase; view or delete records
+- **Analytics** — total scans, high-risk scans, average score, most common category, and two charts (by category, by risk level), based on real local or signed-in cloud history
 - **Testing** — six predefined regression test cases with expected vs. actual risk level/category and pass/fail status
 - **Design Thinking** — the full Empathy → Problem Definition → Ideation → Prototype → Testing → Refinement journey for this project, including which research is a plan vs. actually conducted
 - **Feedback** — a "was this helpful?" prompt after every analysis, plus an optional comment, summarized on the About page
-- **Fully local-first** — no backend, no account, nothing leaves the browser
+- **Local rule-based fallback** — works without an AI account; this fallback is labelled separately and runs in the browser
+- **Optional AI backend** — Groq is called only from the Cloudflare Worker; submitted content is sent to the configured provider for AI analysis
+- **Supabase integration** — optional account authentication, private cloud scan reports, and community reports
 
 ## AI technique used
 
@@ -45,7 +49,7 @@ A **weighted, saturating indicator-scoring engine**, not a single-keyword match:
 5. `generateExplanation()`, `generateRecommendation()`, and `generateChecklist()` turn the matched indicators into human-readable reasoning and concrete next steps.
 6. `analyzeURL()` runs a separate structural check on links (protocol, IP-based hosts, shorteners, subdomain count, suspicious TLDs, misleading domain keywords) and folds those points into the same scoring pipeline.
 
-This is fully deterministic and requires no API key. An `AIProvider` abstraction (`src/services/aiProvider.ts`) documents how an optional server-backed LLM could later refine the explanation text without changing the UI or breaking the app if no key is configured.
+This deterministic engine is the supporting layer and local-only fallback; it requires no API key and is never presented as AI analysis. When configured, the Analyzer sends content to the Cloudflare Worker, which asks Groq for the primary structured assessment and uses the local indicators as supporting evidence.
 
 ## Tech stack
 
@@ -53,7 +57,7 @@ This is fully deterministic and requires no API key. An `AIProvider` abstraction
 - **Icons:** Lucide React
 - **Charts:** Recharts
 - **Routing:** React Router
-- **Persistence:** `localStorage` (no backend, no auth)
+- **Persistence:** Browser `localStorage` for guest scans; optional Supabase Auth/PostgreSQL for signed-in cloud history and community reports
 
 ## Installation
 
@@ -68,20 +72,30 @@ npm run dev       # start the dev server
 npm run build     # type-check and produce a production build in dist/
 npm run preview   # serve the production build locally
 npm run verify    # run the 6 engine test cases + edge cases from the terminal
+npm run worker:dev # run the local Cloudflare Worker API
+npm run worker:typecheck
+npm run verify:worker
 npm run lint      # lint the codebase
 ```
+
+If using Supabase authentication, create `.env` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Worker secrets belong in `.dev.vars` locally or Cloudflare Worker secrets in deployment. Never put private credentials in `VITE_` variables. See [docs/backend-setup.md](docs/backend-setup.md) for account setup and deployment.
 
 ## Project structure
 
 ```
 src/
   components/     Layout, RiskGauge, RiskBadge, IndicatorCard, StatCard, ResultsPanel, Disclaimer
-  pages/          Dashboard, Analyzer, HistoryPage, Analytics, Testing, DesignThinking, About
-  services/       analysisEngine, indicatorDictionary, urlAnalysis, storage, aiProvider
+  pages/          Dashboard, Analyzer, History, Analytics, Testing, DesignThinking, About, Auth, Profile, CommunityReports
+  services/       analysis engine, Worker API client, URL analysis, storage, Supabase auth/cloud data
   data/           sampleExamples, testCases
-  types/          shared TypeScript types
+  types/          shared application and database TypeScript types
+worker/
+  src/            Cloudflare Worker routes, Groq integration, URL reputation lookups
+supabase/
+  migrations/     PostgreSQL schema, RLS policies and report aggregation
 scripts/
   verify.ts       standalone script that runs the test cases + edge cases outside the UI
+  worker-verify.ts Worker API validation tests
 docs/
   architecture.md
   ai-analysis.md
@@ -91,21 +105,22 @@ docs/
 
 ## Testing
 
-Run `npm run verify` for a terminal report, or open the **Testing** page in the app and click "Run all tests." Both exercise the same six cases: a lottery scam, a fake job offer, a UPI payment scam, a bank phishing/OTP message, a normal legitimate message, and a suspicious URL. All six currently pass.
+Run `npm run verify` for the six local engine cases, or open the **Testing** page in the app and click "Run all tests." `npm run verify:worker` checks Worker input validation, missing credentials, malformed/provider errors, valid AI-shaped responses, evidence validation, and mocked VirusTotal URL lookups. The tests mock provider replies; they do not claim live Groq, VirusTotal, URLhaus, or Supabase calls.
 
 Edge cases handled: empty input, very long input, and malformed/unparseable URLs — none of these crash the engine or the UI.
 
 ## Limitations
 
-- The engine is rule-based and deterministic; it will miss novel scam phrasing that doesn't match any indicator pattern, and can occasionally flag unusual-but-legitimate messages (e.g. a genuine urgent bank alert).
-- No real AI/LLM call is made by default — the "AI Explanation Layer" is generated from the matched indicators, not from a live language model.
-- History and feedback are stored per-browser (`localStorage`); they aren't synced across devices and are lost if browser storage is cleared.
+- The local fallback is rule-based and deterministic; it can miss novel scam phrasing or flag unusual-but-legitimate messages. AI mode requires a configured Worker and Groq key; live AI was not tested without credentials.
+- Guest history and feedback use browser `localStorage`; signed-in scan records can be stored in Supabase without the original full message. Clearing browser storage removes guest records.
+- Community reports are unverified user submissions, not proof of fraud. VirusTotal and URLhaus lookups require optional credentials. Google Safe Browsing is not enabled.
 - The Design Thinking research (interviews/surveys) described in the app is a **research plan**, not data actually collected — this is clearly labeled in the app itself.
 
 ## Future enhancements
 
-- Wire up the `OptionalLLMProvider` to a real backend endpoint for richer, model-generated explanations
 - Expand the indicator dictionary with more languages and region-specific scam patterns
+- Add moderation and verification workflows for community reports
+- Review and potentially add threat-intelligence providers after checking their current terms and quotas
 - Add a browser extension or email-client plugin so content can be checked without copy-pasting
 - Real user research to replace the current "prototype research assumption" content in Design Thinking
 - Export scan history and analytics to PDF/CSV for CIA III report submission

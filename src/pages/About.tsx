@@ -5,10 +5,9 @@ import Disclaimer from "../components/Disclaimer";
 const PIPELINE = [
   "User Input",
   "Input Preprocessing",
-  "Feature Extraction",
-  "Scam Indicator Detection",
-  "Risk Scoring Engine",
-  "AI Explanation Layer",
+  "AI analysis (when configured)",
+  "Supporting Rule Indicators",
+  "Explainable Risk Combination",
   "Risk Classification",
   "Recommended Action",
   "User Result",
@@ -57,18 +56,16 @@ export default function About() {
       <section className="mt-10">
         <h2 className="text-lg font-semibold text-text">AI integration</h2>
         <p className="mt-3 text-sm leading-relaxed text-muted">
-          By default, ScamShield AI runs entirely on a local, deterministic{" "}
-          <code className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-xs text-text">LocalAnalysisProvider</code>{" "}
-          — no API key or network access is required. The codebase includes an{" "}
-          <code className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-xs text-text">AIProvider</code> abstraction
-          so an optional server-backed LLM provider can be plugged in later without changing the UI.
+          AI mode calls Groq through the Cloudflare Worker; provider credentials stay on the server. If AI is not
+          configured or unavailable, the user can explicitly choose the local, deterministic rule-based fallback.
+          That fallback is labelled clearly and is not described as an AI result.
         </p>
       </section>
 
       <section className="mt-10">
         <h2 className="text-lg font-semibold text-text">Tech stack</h2>
         <ul className="mt-3 grid grid-cols-2 gap-2 text-sm text-muted sm:grid-cols-3">
-          {["React", "TypeScript", "Vite", "Tailwind CSS", "Lucide React", "Recharts", "React Router", "localStorage"].map(
+          {["React", "TypeScript", "Vite", "Tailwind CSS", "Cloudflare Workers", "Groq API", "Supabase Auth", "PostgreSQL", "Lucide React", "Recharts", "React Router", "localStorage"].map(
             (t) => (
               <li key={t} className="rounded-md border border-line bg-panel px-3 py-2 text-center font-mono text-xs">
                 {t}

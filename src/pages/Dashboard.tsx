@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   ScanText,
@@ -13,13 +13,14 @@ import {
   Link2,
   ClipboardPaste,
 } from "lucide-react";
-import { getHistory } from "../services/storage";
+import { useHistoryData } from "../hooks/useHistoryData";
 import StatCard from "../components/StatCard";
 import RiskBadge from "../components/RiskBadge";
+import { getCommunityReports, type CommunityReport } from "../services/cloudData";
 
 const HOW_IT_WORKS = [
   { title: "Paste", desc: "Drop in a suspicious message, email, job offer, payment request, or link.", icon: ClipboardPaste },
-  { title: "Analyze", desc: "The engine extracts scam indicators and runs a weighted risk score.", icon: ScanText },
+  { title: "Analyze", desc: "AI interprets the content, supported by transparent local scam indicators.", icon: ScanText },
   { title: "Understand", desc: "See exactly which patterns were flagged, and why they matter.", icon: BrainCircuit },
   { title: "Stay Safe", desc: "Follow a clear, specific recommendation before you act on it.", icon: Eye },
 ];
@@ -39,25 +40,44 @@ const DEMO_SCAN_LINES = [
 ];
 
 export default function Dashboard() {
-  const history = getHistory();
+  const { history, loading, error } = useHistoryData();
+  const [reports, setReports] = useState<CommunityReport[]>([]);
+  const [reportError, setReportError] = useState<string | null>(null);
   const hasData = history.length > 0;
+
+  useEffect(() => {
+    let active = true;
+    getCommunityReports()
+      .then((items) => { if (active) setReports(items.slice(0, 3)); })
+      .catch((loadError: unknown) => {
+        if (active) setReportError(loadError instanceof Error ? loadError.message : "Community reports are unavailable.");
+      });
+    return () => { active = false; };
+  }, []);
 
   const stats = useMemo(() => {
     if (!hasData) {
-      return { scanned: "128", threats: "94", categories: "6", protection: "92%" };
+      return { scanned: "0", threats: "0", highRisk: "0", categories: "0" };
     }
-    const threats = history.filter((h) => h.riskLevel === "HIGH" || h.riskLevel === "CRITICAL").length;
+    const threats = history.filter((h) =>
+      h.classification === "SCAM"
+      || (!h.classification && (h.riskLevel === "HIGH" || h.riskLevel === "CRITICAL"))
+    ).length;
+    const highRisk = history.filter((h) => h.riskLevel === "HIGH" || h.riskLevel === "CRITICAL").length;
     const categories = new Set(history.map((h) => h.category)).size;
-    const avgSafe = Math.round(
-      (history.filter((h) => h.riskLevel === "LOW").length / history.length) * 100
-    );
     return {
       scanned: String(history.length),
       threats: String(threats),
+      highRisk: String(highRisk),
       categories: String(categories),
-      protection: `${avgSafe}%`,
     };
   }, [history, hasData]);
+
+  const riskCounts = ["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((level) => ({
+    level,
+    count: history.filter((item) => item.riskLevel === level).length,
+  }));
+  const maxRiskCount = Math.max(1, ...riskCounts.map((item) => item.count));
 
   return (
     <div>
@@ -104,7 +124,7 @@ export default function Dashboard() {
               <span className="h-2.5 w-2.5 rounded-full bg-risk-critical/70" />
               <span className="h-2.5 w-2.5 rounded-full bg-risk-medium/70" />
               <span className="h-2.5 w-2.5 rounded-full bg-risk-low/70" />
-              <span className="ml-2 font-mono text-[11px] text-faint">analyzer.log</span>
+              <span className="ml-2 font-mono text-[11px] text-faint">analyzer.log · EXAMPLE</span>
             </div>
             <div className="space-y-3 p-5 font-mono text-[13px]">
               {DEMO_SCAN_LINES.map((line, i) => (
@@ -131,12 +151,83 @@ export default function Dashboard() {
       {/* Stats */}
       <section className="px-6 py-12 lg:px-14">
         <div className="mx-auto grid max-w-6xl grid-cols-2 gap-4 lg:grid-cols-4">
-          <StatCard label="Messages Analyzed" value={stats.scanned} icon={ScanText} />
-          <StatCard label="Threats Detected" value={stats.threats} icon={ShieldCheck} accent="text-risk-high" />
-          <StatCard label="Scam Categories" value={stats.categories} icon={Link2} />
-          <StatCard label="Protection Score" value={stats.protection} icon={BrainCircuit} accent="text-risk-low" />
+          <StatCard label="Total Scans" value={stats.scanned} icon={ScanText} />
+          <StatCard label="AI Scam Classifications" value={stats.threats} icon={ShieldCheck} accent="text-risk-high" />
+          <StatCard label="High-Risk Scans" value={stats.highRisk} icon={BrainCircuit} accent="text-risk-high" />
+          <StatCard label="Categories Seen" value={stats.categories} icon={Link2} />
         </div>
-        {!hasData && <p className="mx-auto mt-3 max-w-6xl font-mono text-[11px] text-faint">Sample data shown — run your first scan to see your own numbers.</p>}
+        {loading && <p className="mx-auto mt-3 max-w-6xl text-xs text-muted">Loading your scan history…</p>}
+        {error && <p role="alert" className="mx-auto mt-3 max-w-6xl text-xs text-risk-high">{error}</p>}
+        {!hasData && !loading && <p className="mx-auto mt-3 max-w-6xl font-mono text-[11px] text-faint">Your scan statistics will appear here after you analyze content.</p>}
+      </section>
+
+      <section className="border-t border-line px-6 py-10 lg:px-14">
+        <div className="mx-auto grid max-w-6xl gap-8 lg:grid-cols-2">
+          <div>
+            <h2 className="text-lg font-semibold text-text">Risk distribution</h2>
+            <div className="mt-4 space-y-3">
+              {riskCounts.map(({ level, count }) => (
+                <div key={level} className="flex items-center gap-3 text-xs">
+                  <span className="w-16 text-muted">{level}</span>
+                  <div className="h-2 flex-1 overflow-hidden rounded bg-panel-2">
+                    <div className="h-full bg-brand" style={{ width: `${(count / maxRiskCount) * 100}%` }} />
+                  </div>
+                  <span className="w-6 text-right font-mono text-faint">{count}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-text">Recent scans</h2>
+              <Link to="/history" className="text-xs text-brand hover:underline">View history</Link>
+            </div>
+            {history.length === 0 ? (
+              <p className="mt-4 text-sm text-muted">No scans yet.</p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {history.slice(0, 5).map((scan) => (
+                  <div key={scan.id} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-panel px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm text-text">{scan.inputPreview}</p>
+                      <p className="text-[11px] text-faint">{scan.category} · {new Date(scan.createdAt).toLocaleDateString()}</p>
+                    </div>
+                    <RiskBadge level={scan.riskLevel} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="border-t border-line px-6 py-10 lg:px-14">
+        <div className="mx-auto max-w-6xl">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-text">Latest community reports</h2>
+            <Link to="/reports" className="text-xs text-brand hover:underline">Browse reports</Link>
+          </div>
+          {reportError ? (
+            <p className="mt-3 text-sm text-muted">{reportError}</p>
+          ) : reports.length === 0 ? (
+            <p className="mt-3 text-sm text-muted">No community reports are available yet.</p>
+          ) : (
+            <div className="mt-4 grid gap-3 md:grid-cols-3">
+              {reports.map((report) => (
+                <article key={report.id} className="rounded-lg border border-line bg-panel p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="break-all text-sm font-medium text-text">{report.indicator}</h3>
+                    <span className="shrink-0 rounded border border-risk-medium/30 bg-risk-medium/10 px-1.5 py-0.5 text-[9px] uppercase text-risk-medium">
+                      {report.verification_status}
+                    </span>
+                  </div>
+                  <p className="mt-2 line-clamp-2 text-xs text-muted">{report.description}</p>
+                  <p className="mt-3 text-[10px] text-faint">{report.category} · {new Date(report.reported_at).toLocaleDateString()}</p>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* How it works */}

@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { CheckSquare, Square, ThumbsUp, ThumbsDown, Globe2 } from "lucide-react";
+import { CheckSquare, Square, ThumbsUp, ThumbsDown, Globe2, ExternalLink } from "lucide-react";
 import type { AnalysisResult } from "../types";
 import RiskGauge from "./RiskGauge";
 import RiskBadge from "./RiskBadge";
 import IndicatorCard from "./IndicatorCard";
 import { saveFeedback } from "../services/storage";
+import { saveCloudFeedback } from "../services/cloudData";
 
 export default function ResultsPanel({ result }: { result: AnalysisResult }) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [feedbackGiven, setFeedbackGiven] = useState<"yes" | "no" | null>(null);
   const [comment, setComment] = useState("");
   const [commentSaved, setCommentSaved] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   function toggle(item: string) {
     setChecked((prev) => {
@@ -21,7 +23,7 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
     });
   }
 
-  function giveFeedback(helpful: boolean) {
+  async function giveFeedback(helpful: boolean) {
     setFeedbackGiven(helpful ? "yes" : "no");
     saveFeedback({
       id: crypto.randomUUID(),
@@ -29,9 +31,16 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
       createdAt: new Date().toISOString(),
       helpful,
     });
+    if (result.cloudHistorySaved) {
+      try {
+        await saveCloudFeedback({ scanId: result.id, helpful });
+      } catch (error) {
+        setFeedbackError(error instanceof Error ? error.message : "Cloud feedback could not be saved.");
+      }
+    }
   }
 
-  function submitComment() {
+  async function submitComment() {
     if (!comment.trim()) return;
     saveFeedback({
       id: crypto.randomUUID(),
@@ -40,6 +49,13 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
       helpful: feedbackGiven === "yes",
       comment: comment.trim(),
     });
+    if (result.cloudHistorySaved) {
+      try {
+        await saveCloudFeedback({ scanId: result.id, helpful: feedbackGiven === "yes", comment: comment.trim() });
+      } catch (error) {
+        setFeedbackError(error instanceof Error ? error.message : "Cloud feedback could not be saved.");
+      }
+    }
     setCommentSaved(true);
   }
 
@@ -57,6 +73,27 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
             <p className="mt-2 text-sm text-muted">{result.category}</p>
           </div>
         </div>
+        {result.analysisMode && (
+          <p className="text-xs text-muted">
+            Analysis method:{" "}
+            <span className={result.analysisMode === "ai" ? "font-semibold text-brand" : "font-semibold text-risk-medium"}>
+              {result.analysisMode === "ai" ? "AI-assisted (Groq)" : "Local rule-based fallback"}
+            </span>
+            {result.classification && <> · Classification: <strong>{result.classification}</strong></>}
+          </p>
+        )}
+        {result.cloudHistorySaved === false && (
+          <p role="status" className="text-xs text-risk-medium">
+            The analysis succeeded, but cloud history could not be saved. You can still view it in this browser's history.
+          </p>
+        )}
+
+        {result.summary && (
+          <div className="rounded-xl border border-line bg-panel p-5">
+            <h3 className="text-sm font-semibold text-text">Summary</h3>
+            <p className="mt-2 text-sm leading-relaxed text-muted">{result.summary}</p>
+          </div>
+        )}
         <div className="flex gap-6 text-center sm:text-right">
           <div>
             <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Confidence</p>
@@ -105,12 +142,108 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
           </div>
         </div>
       )}
+      {result.urlThreat && (
+        <div className="rounded-xl border border-line bg-panel p-5">
+          <h3 className="text-sm font-semibold text-text">Threat intelligence · {result.urlThreat.source}</h3>
+          <p className="mt-2 text-sm leading-relaxed text-muted">{result.urlThreat.detail}</p>
+          {result.urlThreat.threat && <p className="mt-1 text-xs text-risk-high">Threat: {result.urlThreat.threat}</p>}
+        </div>
+      )}
+      {result.urlReputation && result.urlReputation.length > 0 && (
+        <div className="rounded-xl border border-line bg-panel p-5">
+          <div className="flex items-center gap-2">
+            <Globe2 size={15} className="text-brand" />
+            <h3 className="text-sm font-semibold text-text">Link reputation · VirusTotal</h3>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-faint">
+            Engine detections are not a definitive safety score. VirusTotal may add queried URLs to its community dataset.
+          </p>
+          <div className="mt-4 space-y-3">
+            {result.urlReputation.map((item, index) => {
+              const enginesWithVerdicts = item.stats
+                ? item.stats.harmless + item.stats.malicious + item.stats.suspicious + item.stats.undetected
+                : 0;
+              const flaggedEngines = item.stats ? item.stats.malicious + item.stats.suspicious : 0;
+              return (
+                <div key={`${item.domain}-${index}`} className="rounded-lg border border-line-soft bg-panel-2 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="truncate font-mono text-xs text-text" title={item.url}>{item.url}</p>
+                    {item.permalink && (
+                      <a
+                        href={item.permalink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-brand hover:underline"
+                      >
+                        View report <ExternalLink size={12} />
+                      </a>
+                    )}
+                  </div>
+                  {item.stats && (
+                    <p className="mt-2 text-sm text-muted">
+                      <strong className={item.stats.malicious > 0 ? "text-risk-high" : "text-text"}>
+                        {flaggedEngines}/{enginesWithVerdicts} engines flagged
+                      </strong>
+                      {" · "}{item.stats.malicious} malicious
+                      {" · "}{item.stats.suspicious} suspicious
+                      {" · "}{item.stats.harmless} harmless
+                      {" · "}{item.stats.undetected} undetected
+                      {item.stats.timeout > 0 && <> · {item.stats.timeout} timed out</>}
+                    </p>
+                  )}
+                  <p className="mt-2 text-xs leading-relaxed text-faint">{item.detail}</p>
+                </div>
+              );
+            })}
+          </div>
+          {(result.urlReputationSkipped ?? 0) > 0 && (
+            <p className="mt-3 text-xs text-risk-medium">
+              {result.urlReputationSkipped} additional link(s) were not checked; VirusTotal checks are capped at two URLs per analysis to respect the free API quota.
+            </p>
+          )}
+        </div>
+      )}
+
+      {result.evidence && result.evidence.length > 0 && (
+        <div className="rounded-xl border border-line bg-panel p-5">
+          <h3 className="text-sm font-semibold text-text">Evidence from the submitted content</h3>
+          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-muted">
+            {result.evidence.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {result.manipulationTechniques && result.manipulationTechniques.length > 0 && (
+        <div className="rounded-xl border border-line bg-panel p-5">
+          <h3 className="text-sm font-semibold text-text">Possible manipulation techniques</h3>
+          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-muted">
+            {result.manipulationTechniques.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {result.limitations && result.limitations.length > 0 && (
+        <div className="rounded-xl border border-line bg-panel-2 p-5">
+          <h3 className="text-sm font-semibold text-text">What could not be verified</h3>
+          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-muted">
+            {result.limitations.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+          </ul>
+        </div>
+      )}
 
       {/* Why this was flagged */}
       <div>
         <h3 className="text-sm font-semibold text-text">Why this was flagged</h3>
+        {result.detectedIndicators && result.detectedIndicators.length > 0 && (
+          <div className="mt-3 rounded-lg border border-line bg-panel p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-faint">AI-detected indicators</p>
+            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-muted">
+              {result.detectedIndicators.map((indicator, index) => <li key={`${indicator}-${index}`}>{indicator}</li>)}
+            </ul>
+          </div>
+        )}
         {result.indicators.length === 0 ? (
-          <p className="mt-3 text-sm text-muted">No specific scam-language indicators were detected.</p>
+          <p className="mt-3 text-sm text-muted">No specific supporting rule indicators were detected.</p>
         ) : (
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {result.indicators.map((ind) => (
@@ -122,7 +255,9 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
 
       {/* AI Explanation */}
       <div className="rounded-xl border border-line bg-panel p-5">
-        <h3 className="text-sm font-semibold text-text">AI explanation</h3>
+        <h3 className="text-sm font-semibold text-text">
+          {result.analysisMode === "ai" ? "AI explanation" : result.analysisMode === "rule-based" ? "Rule-based explanation" : "Explanation"}
+        </h3>
         <p className="mt-2.5 text-sm leading-relaxed text-muted">{result.explanation}</p>
       </div>
 
@@ -156,16 +291,17 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
       {/* Feedback */}
       <div className="rounded-xl border border-line bg-panel p-5">
         <h3 className="text-sm font-semibold text-text">Was this analysis helpful?</h3>
+        {feedbackError && <p role="alert" className="mt-2 text-xs text-risk-high">{feedbackError}</p>}
         {feedbackGiven === null ? (
           <div className="mt-3 flex gap-3">
             <button
-              onClick={() => giveFeedback(true)}
+              onClick={() => { void giveFeedback(true); }}
               className="inline-flex items-center gap-2 rounded-md border border-line px-4 py-2 text-sm text-muted hover:border-risk-low/40 hover:text-risk-low"
             >
               <ThumbsUp size={14} /> Yes
             </button>
             <button
-              onClick={() => giveFeedback(false)}
+              onClick={() => { void giveFeedback(false); }}
               className="inline-flex items-center gap-2 rounded-md border border-line px-4 py-2 text-sm text-muted hover:border-risk-critical/40 hover:text-risk-critical"
             >
               <ThumbsDown size={14} /> No
@@ -183,7 +319,7 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
                   className="flex-1 rounded-md border border-line bg-panel-2 px-3 py-2 text-sm text-text outline-none focus:border-brand/50"
                 />
                 <button
-                  onClick={submitComment}
+                  onClick={() => { void submitComment(); }}
                   className="rounded-md border border-line px-3 py-2 text-sm text-muted hover:text-text"
                 >
                   Send

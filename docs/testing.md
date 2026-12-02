@@ -26,14 +26,11 @@ Run as part of `npm run verify`:
 - **Extremely long input** (5,000+ characters plus scam language) — the textarea clamps to 6,000 characters; the engine still runs and correctly escalates to CRITICAL when scam language is present.
 - **Malformed URL** (not a parseable URL at all) — `analyzeURL()` catches the parse failure, reports "URL could not be parsed" as an issue, and returns a LOW-confidence result instead of crashing or falsely claiming safety.
 
-## Manual verification performed before delivery
+## Automated Worker checks
 
-- `npm run build` — TypeScript compiles with zero errors, Vite production build succeeds.
-- `npx oxlint` — 0 errors (one harmless fast-refresh warning unrelated to functionality).
-- Dashboard, Analyzer, History, Analytics, Testing, Design Thinking, and About pages all route correctly via React Router.
-- History persists across page reloads (backed by `localStorage`); delete and clear-all both update the UI immediately.
-- Analytics and Dashboard both fall back to clearly labeled demo data when there is no scan history yet, and switch to real computed statistics once scans exist.
-- Feedback (helpful / not helpful + optional comment) saves to `localStorage` and is summarized on the About page.
+Run `npm run verify:worker` to check health configuration, empty input, missing AI credentials, malformed provider JSON, provider failures, successful structured output, and rejection of evidence not present in the submitted text. `npm run worker:typecheck` type-checks Worker and shared analysis code.
+
+No live Groq, Supabase, VirusTotal, or URLhaus request is claimed by these local tests. Configure credentials first and follow `docs/backend-setup.md` to test those integrations against their services.
 
 ## Known limitations of the test suite
 

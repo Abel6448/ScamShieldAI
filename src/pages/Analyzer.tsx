@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { MessageSquare, Mail, Briefcase, Wallet, Link2, Loader2, Sparkles } from "lucide-react";
+import { MessageSquare, Mail, Briefcase, Wallet, Link2, Loader2, Sparkles, FileText } from "lucide-react";
 import type { AnalysisResult, InputType } from "../types";
 import { runAnalysis } from "../services/analysisEngine";
+import { AnalysisApiError, analyzeWithAi } from "../services/analysisApi";
 import { saveToHistory } from "../services/storage";
-import { SAMPLE_EXAMPLES, URL_EXAMPLE } from "../data/sampleExamples";
 import ResultsPanel from "../components/ResultsPanel";
 import Disclaimer from "../components/Disclaimer";
+import { supabase } from "../services/supabase";
 
 const TABS: { id: InputType; label: string; icon: typeof MessageSquare }[] = [
   { id: "message", label: "Message", icon: MessageSquare },
@@ -13,6 +14,7 @@ const TABS: { id: InputType; label: string; icon: typeof MessageSquare }[] = [
   { id: "job", label: "Job Offer", icon: Briefcase },
   { id: "payment", label: "Payment Request", icon: Wallet },
   { id: "url", label: "Website URL", icon: Link2 },
+  { id: "other", label: "Other", icon: FileText },
 ];
 
 const PLACEHOLDERS: Record<InputType, string> = {
@@ -21,6 +23,7 @@ const PLACEHOLDERS: Record<InputType, string> = {
   job: "Paste the job offer details here...",
   payment: "Paste the payment / UPI request here...",
   url: "Paste the suspicious website URL here...",
+  other: "Paste other suspicious content here...",
 };
 
 const MAX_LEN = 6000;
@@ -31,18 +34,13 @@ export default function Analyzer() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [canUseLocalFallback, setCanUseLocalFallback] = useState(false);
 
   function handleTabChange(next: InputType) {
     setTab(next);
     setResult(null);
     setError(null);
-  }
-
-  function loadExample(content: string, type: InputType) {
-    setTab(type);
-    setText(content);
-    setResult(null);
-    setError(null);
+    setCanUseLocalFallback(false);
   }
 
   async function handleAnalyze() {
@@ -54,18 +52,38 @@ export default function Analyzer() {
     setError(null);
     setLoading(true);
     setResult(null);
-    // Small deliberate delay so the analyzing state is visible and legible.
-    await new Promise((r) => setTimeout(r, 550));
-    const analysis = runAnalysis(trimmed, tab);
+    try {
+      const analysis = await analyzeWithAi(trimmed, tab);
+      setResult(analysis);
+      const { data } = await supabase?.auth.getSession() ?? { data: { session: null } };
+      if (data.session) analysis.fullInput = "";
+      saveToHistory(analysis);
+    } catch (analysisError) {
+      const message = analysisError instanceof AnalysisApiError
+        ? analysisError.message
+        : "AI analysis failed. You can try the separately labelled local rule-based analysis.";
+      setError(message);
+      setCanUseLocalFallback(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleLocalFallback() {
+    const analysis = runAnalysis(text.trim(), tab);
+    analysis.analysisMode = "rule-based";
+    analysis.provider = "Local deterministic rules";
     setResult(analysis);
+    setError(null);
+    setCanUseLocalFallback(false);
     saveToHistory(analysis);
-    setLoading(false);
   }
 
   function handleClear() {
     setText("");
     setResult(null);
     setError(null);
+    setCanUseLocalFallback(false);
   }
 
   return (
@@ -73,6 +91,14 @@ export default function Analyzer() {
       <h1 className="text-2xl font-semibold text-text">Analyze suspicious content</h1>
       <p className="mt-2 text-sm text-muted">
         Choose the type of content you received, paste it in, and get a full risk breakdown.
+      </p>
+      <p className="mt-3 rounded-md border border-line-soft bg-panel-2 px-3 py-2 text-xs leading-relaxed text-faint">
+        AI analysis sends submitted content to the configured backend and Groq. Use the local rule-based option if you
+        prefer not to send content to the AI service. Signed-in scans save a short preview and report to your private
+        cloud history; exact evidence excerpts and matched input text are omitted from cloud records. If configured,
+        links in submitted content are checked through VirusTotal's public API and may be added to its community dataset.
+        Do not include private links. Direct URL checks also use URLhaus when configured. VirusTotal engine detections
+        do not guarantee that a URL is safe.
       </p>
 
       {/* Tabs */}
@@ -129,26 +155,16 @@ export default function Analyzer() {
           >
             Clear
           </button>
+          {canUseLocalFallback && (
+            <button
+              onClick={handleLocalFallback}
+              className="rounded-md border border-line px-5 py-2.5 text-sm text-muted hover:text-text"
+            >
+              Use local rule-based analysis instead
+            </button>
+          )}
         </div>
 
-        {/* Quick examples */}
-        <div className="mt-5 flex flex-wrap gap-2">
-          {SAMPLE_EXAMPLES.map((ex) => (
-            <button
-              key={ex.label}
-              onClick={() => loadExample(ex.content, ex.inputType)}
-              className="rounded-full border border-line-soft px-3 py-1.5 font-mono text-[11px] text-faint hover:border-brand/30 hover:text-brand"
-            >
-              {ex.label}
-            </button>
-          ))}
-          <button
-            onClick={() => loadExample(URL_EXAMPLE, "url")}
-            className="rounded-full border border-line-soft px-3 py-1.5 font-mono text-[11px] text-faint hover:border-brand/30 hover:text-brand"
-          >
-            Try a suspicious URL example
-          </button>
-        </div>
       </div>
 
       {/* Results */}

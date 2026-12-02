@@ -63,6 +63,10 @@ Each finding contributes points via `scoreUrlFinding()`, folded into the same sa
 
 `generateConfidence()` is a simple function of how many distinct indicator families fired: 0–1 → Low, 2–3 → Moderate, 4+ → High. This reflects how much corroborating evidence supports the verdict, not the accuracy of any single rule.
 
-## Optional real AI integration
+## Real AI integration
 
-`src/services/aiProvider.ts` defines an `AIProvider` interface. `LocalAnalysisProvider` (the default, always active) simply calls the engine above with zero external dependencies. `OptionalLLMProvider` is a documented stub showing where a real LLM call would plug in — through a **server-side** route that reads an API key from environment variables, never from frontend code — to optionally enrich the explanation text. It currently falls back to the local engine so the app behaves identically with or without that integration configured.
+The Cloudflare Worker (`worker/src/index.ts`) calls Groq server-side using `GROQ_API_KEY` and the configurable `GROQ_MODEL`. The browser never reads the provider key. The AI model returns a validated JSON report; evidence excerpts are required to occur in the submitted text. The model's score is primary, and stronger rule-based evidence can raise (but never lower) the final risk score. There is no silent fallback: if the API is unavailable, the Analyzer offers a separately labelled local rule-based scan.
+
+When `VIRUSTOTAL_API_KEY` is configured, the Worker also extracts up to two unique public URLs from submitted content and looks up their VirusTotal engine verdict counts. If no report exists yet, it submits the URL for scanning; a new scan may still be pending. These counts are displayed separately from the ScamShield risk score; they are not converted into a “safe score.” VirusTotal's free Public API is limited to non-commercial or academic use and 4 interactions per minute. Its documentation warns that queried URLs may be added to the community-accessible dataset, so private or sensitive URLs must not be submitted.
+
+`src/services/aiProvider.ts` retains the local provider abstraction used by the local engine. The actual hosted AI path is `src/services/analysisApi.ts` → Cloudflare Worker → Groq, with URL reputation checks performed server-side by VirusTotal when configured. Live provider behavior must be tested after configuring account keys; no live credentials are included in this repository.

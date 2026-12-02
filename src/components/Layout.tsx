@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import {
   ShieldCheck,
@@ -11,7 +11,10 @@ import {
   Info,
   Menu,
   X,
+  LogOut,
+  FileWarning,
 } from "lucide-react";
+import { supabase } from "../services/supabase";
 
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
@@ -21,6 +24,7 @@ const NAV_ITEMS = [
   { to: "/testing", label: "Testing", icon: FlaskConical },
   { to: "/design-thinking", label: "Design Thinking", icon: Lightbulb },
   { to: "/about", label: "About", icon: Info },
+  { to: "/reports", label: "Community Reports", icon: FileWarning },
 ];
 
 function Brand() {
@@ -38,6 +42,22 @@ function Brand() {
 
 export default function Layout() {
   const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+    void supabase.auth.getSession().then(({ data }) => setEmail(data.session?.user.email ?? null));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setEmail(session?.user.email ?? null);
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  async function handleSignOut() {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) console.error("Sign out failed.");
+  }
 
   return (
     <div className="min-h-screen bg-ink lg:flex">
@@ -70,6 +90,15 @@ export default function Layout() {
               {item.label}
             </NavLink>
           ))}
+          {email ? (
+            <button onClick={handleSignOut} className="flex items-center gap-3 px-3 py-2.5 text-sm text-muted">
+              <LogOut size={16} /> Sign out
+            </button>
+          ) : (
+            <NavLink to="/login" onClick={() => setOpen(false)} className="flex items-center gap-3 px-3 py-2.5 text-sm text-muted">
+              <LogOut size={16} /> Sign in
+            </NavLink>
+          )}
         </nav>
       )}
 
@@ -97,8 +126,20 @@ export default function Layout() {
         </nav>
         <div className="rounded-lg border border-line-soft bg-panel-2 px-3 py-3">
           <p className="text-[11px] leading-relaxed text-faint">
-            Local-first prototype. All scans and history stay in your browser — nothing is uploaded to a server.
+            Guest scans stay in this browser. AI scans use the configured server; signed-in history can sync to your private account.
           </p>
+        </div>
+        <div className="mt-3 border-t border-line pt-3">
+          {email ? (
+            <div className="flex items-center justify-between gap-2">
+              <NavLink to="/profile" className="truncate text-xs text-muted hover:text-brand" title={email}>{email}</NavLink>
+              <button onClick={handleSignOut} aria-label="Sign out" className="rounded p-1.5 text-muted hover:text-text">
+                <LogOut size={14} />
+              </button>
+            </div>
+          ) : (
+            <NavLink to="/login" className="text-xs text-brand hover:underline">Sign in / Create account</NavLink>
+          )}
         </div>
       </aside>
 

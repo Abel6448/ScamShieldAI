@@ -1,0 +1,18 @@
+name = "scamshield-ai-api"
+main = "worker/src/index.ts"
+compatibility_date = "2026-11-01"
+
+[vars]
+GROQ_MODEL = "openai/gpt-oss-20b"
+ALLOWED_ORIGIN = "http://localhost:5173"
+
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 12
+  period = 60
+
+# Add GROQ_API_KEY, URLHAUS_AUTH_KEY, and VIRUSTOTAL_API_KEY with `wrangler secret put`.
+# Do not place secrets in this file or any VITE_ variable.

@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Trash2, Eye, EyeOff, XCircle } from "lucide-react";
 import { getHistory, deleteFromHistory, clearHistory } from "../services/storage";
 import type { AnalysisResult } from "../types";
 import RiskBadge from "../components/RiskBadge";
 import ResultsPanel from "../components/ResultsPanel";
+import { supabase } from "../services/supabase";
+import { deleteCloudHistory, getCloudHistory } from "../services/cloudData";
 
 const TYPE_LABELS: Record<string, string> = {
   message: "Message",
@@ -11,20 +13,90 @@ const TYPE_LABELS: Record<string, string> = {
   job: "Job Offer",
   payment: "Payment Request",
   url: "Website URL",
+  other: "Other content",
 };
 
 export default function HistoryPage() {
   const [items, setItems] = useState<AnalysisResult[]>(() => getHistory());
   const [expanded, setExpanded] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [cloudMode, setCloudMode] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function handleDelete(id: string) {
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+    let active = true;
+    const loadCloud = async () => {
+      if (!active) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const cloudItems = await getCloudHistory();
+        if (active) {
+          const localItems = getHistory();
+          const cloudIds = new Set(cloudItems.map((item) => item.id));
+          setItems([...cloudItems, ...localItems.filter((item) => !cloudIds.has(item.id))]);
+          setCloudMode(true);
+        }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load cloud history.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void client.auth.getSession().then(({ data, error: sessionError }) => {
+      if (!active) return;
+      if (sessionError) {
+        setError(sessionError.message);
+      } else if (data.session) {
+        void loadCloud();
+      } else {
+        setItems(getHistory());
+        setCloudMode(false);
+      }
+    });
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        setItems(getHistory());
+        setCloudMode(false);
+        setLoading(false);
+        setError(null);
+      } else {
+        window.setTimeout(() => { void loadCloud(); }, 0);
+      }
+    });
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  async function handleDelete(id: string) {
+    setError(null);
+    if (cloudMode) {
+      try {
+        await deleteCloudHistory(id);
+      } catch (deleteError) {
+        setError(deleteError instanceof Error ? deleteError.message : "Could not delete the cloud scan.");
+        return;
+      }
+    }
     deleteFromHistory(id);
-    setItems(getHistory());
+    setItems((current) => cloudMode ? current.filter((item) => item.id !== id) : getHistory());
     if (expanded === id) setExpanded(null);
   }
 
-  function handleClearAll() {
+  async function handleClearAll() {
+    if (cloudMode) {
+      try {
+        await Promise.all(items.map((item) => deleteCloudHistory(item.id)));
+      } catch (deleteError) {
+        setError(deleteError instanceof Error ? deleteError.message : "Could not clear cloud history.");
+        return;
+      }
+    }
     clearHistory();
     setItems([]);
     setExpanded(null);
@@ -36,7 +108,9 @@ export default function HistoryPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-text">Scan history</h1>
-          <p className="mt-2 text-sm text-muted">Every analysis you run is stored locally in this browser.</p>
+          <p className="mt-2 text-sm text-muted">
+            {cloudMode ? "Private scan history from your signed-in account." : "Scan history stored in this browser."}
+          </p>
         </div>
         {items.length > 0 && (
           <button
@@ -47,6 +121,9 @@ export default function HistoryPage() {
           </button>
         )}
       </div>
+      {cloudMode && <p className="mt-3 text-xs text-brand">Cloud reports contain only a short preview; full submitted content is not retained there.</p>}
+      {loading && <p className="mt-5 text-sm text-muted">Loading scan history…</p>}
+      {error && <p role="alert" className="mt-5 text-sm text-risk-high">{error}</p>}
 
       {confirmClear && (
         <div className="mt-5 flex items-center justify-between rounded-lg border border-risk-critical/30 bg-risk-critical/10 px-4 py-3">
@@ -62,12 +139,12 @@ export default function HistoryPage() {
         </div>
       )}
 
-      {items.length === 0 ? (
+      {!loading && items.length === 0 ? (
         <div className="mt-10 rounded-xl border border-dashed border-line py-14 text-center">
           <p className="text-sm text-muted">No scans yet.</p>
           <p className="mt-1 text-xs text-faint">Run an analysis to see it appear here.</p>
         </div>
-      ) : (
+      ) : !loading && (
         <div className="mt-6 space-y-3">
           {items.map((item) => (
             <div key={item.id} className="rounded-xl border border-line bg-panel">
@@ -94,7 +171,7 @@ export default function HistoryPage() {
                     {expanded === item.id ? "Hide" : "View Result"}
                   </button>
                   <button
-                    onClick={() => handleDelete(item.id)}
+                    onClick={() => { void handleDelete(item.id); }}
                     className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-xs text-muted hover:border-risk-critical/40 hover:text-risk-critical"
                   >
                     <XCircle size={13} />
