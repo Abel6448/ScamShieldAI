@@ -28,7 +28,7 @@ The tool never claims certainty — every result is framed as a risk assessment,
 
 ## Features
 
-- **Analyzer** — one paste box for messages, emails, offers, payment requests, and links; standalone URLs are detected automatically and show a consolidated reputation overview
+- **Analyzer** — paste content or upload a PNG/JPG/WEBP screenshot; local English OCR extracts editable text for the existing analysis pipeline, and standalone URLs show a consolidated reputation overview
 - **History** — guest scans use browser `localStorage`; signed-in AI scans can be saved privately in Supabase; view or delete records
 - **Analytics** — total scans, high-risk scans, average score, most common category, and two charts (by category, by risk level), based on real local or signed-in cloud history
 - **Testing** — six predefined regression test cases with expected vs. actual risk level/category and pass/fail status
@@ -37,6 +37,7 @@ The tool never claims certainty — every result is framed as a risk assessment,
 - **Local rule-based fallback** — works without an AI account; this fallback is labelled separately and runs in the browser
 - **Optional AI backend** — Groq is called only from the Cloudflare Worker; submitted content is sent to the configured provider for AI analysis
 - **Supabase integration** — optional account authentication, private cloud scan reports, and community reports
+- **Screenshot privacy** — the selected image is processed in the browser and never uploaded or persisted; only the extracted text is analyzed, and AI analysis sends that text to configured providers
 
 ## AI technique used
 
@@ -58,6 +59,7 @@ This deterministic engine is the supporting layer and local-only fallback; it re
 - **Charts:** Recharts
 - **Routing:** React Router
 - **Persistence:** Browser `localStorage` for guest scans; optional Supabase Auth/PostgreSQL for signed-in cloud history and community reports
+- **Screenshot OCR:** Tesseract.js runs locally in the browser; it downloads the open-source English OCR engine/model from public CDNs
 
 ## Installation
 
@@ -75,6 +77,7 @@ npm run verify    # run the 6 engine test cases + edge cases from the terminal
 npm run worker:dev # run the local Cloudflare Worker API
 npm run worker:typecheck
 npm run verify:worker
+npm run verify:screenshot
 npm run lint      # lint the codebase
 ```
 
@@ -86,7 +89,7 @@ If using Supabase authentication, create `.env` and set `VITE_SUPABASE_URL` and 
 src/
   components/     Layout, RiskGauge, RiskBadge, IndicatorCard, StatCard, ResultsPanel, Disclaimer
   pages/          Dashboard, Analyzer, History, Analytics, Testing, DesignThinking, About, Auth, Profile, CommunityReports
-  services/       analysis engine, Worker API client, URL analysis, storage, Supabase auth/cloud data
+  services/       analysis engine, Worker API client, local screenshot OCR, URL analysis, storage, Supabase auth/cloud data
   data/           sampleExamples, testCases
   types/          shared application and database TypeScript types
 worker/
@@ -95,6 +98,7 @@ supabase/
   migrations/     PostgreSQL schema, RLS policies and report aggregation
 scripts/
   verify.ts       standalone script that runs the test cases + edge cases outside the UI
+  screenshot-verify.ts image type, size, and signature checks for uploads
   worker-verify.ts Worker API validation tests
 docs/
   architecture.md
@@ -112,6 +116,7 @@ Edge cases handled: empty input, very long input, and malformed/unparseable URLs
 ## Limitations
 
 - The local fallback is rule-based and deterministic; it can miss novel scam phrasing or flag unusual-but-legitimate messages. AI mode requires a configured Worker and Groq key; live AI was not tested without credentials.
+- Screenshot OCR currently supports English only and requires a network connection to download the free Tesseract engine/model on first use. OCR can miss or misread text; users should review the extracted text. The image stays in the browser, but choosing AI analysis sends extracted text to the configured Worker/Groq. The extracted text follows existing scan-history behavior and may be saved in browser history for guests.
 - Guest history and feedback use browser `localStorage`; signed-in scan records can be stored in Supabase without the original full message. Clearing browser storage removes guest records.
 - Community reports are unverified user submissions, not proof of fraud. VirusTotal and URLhaus lookups require optional credentials. Google Safe Browsing is not enabled.
 - The Design Thinking research (interviews/surveys) described in the app is a **research plan**, not data actually collected — this is clearly labeled in the app itself.

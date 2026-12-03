@@ -1,11 +1,32 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CheckSquare, Square, ThumbsUp, ThumbsDown, Globe2, ExternalLink } from "lucide-react";
 import type { AnalysisResult } from "../types";
 import RiskGauge from "./RiskGauge";
 import RiskBadge from "./RiskBadge";
 import IndicatorCard from "./IndicatorCard";
+import LinkCommunityReport from "./LinkCommunityReport";
 import { saveFeedback } from "../services/storage";
 import { saveCloudFeedback } from "../services/cloudData";
+
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
+
+/** Plain section: heading plus content, separated from the previous one by a rule instead of a box. */
+function Section({ title, children, className = "" }: { title: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={`border-t border-line pt-6 ${className}`}>
+      <h3 className="text-base font-semibold text-text">{title}</h3>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+function BulletList({ items }: { items: string[] }) {
+  return (
+    <ul className="max-w-prose list-disc space-y-2 pl-5 text-base leading-relaxed text-muted marker:text-faint">
+      {items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+    </ul>
+  );
+}
 
 export default function ResultsPanel({ result }: { result: AnalysisResult }) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -14,11 +35,15 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
   const [commentSaved, setCommentSaved] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const totalUrlEngines = result.urlReputation?.reduce((total, item) => item.stats
-    ? total + item.stats.harmless + item.stats.malicious + item.stats.suspicious + item.stats.undetected + item.stats.timeout
+    ? total + item.stats.harmless + item.stats.malicious + item.stats.suspicious + item.stats.undetected
     : total, 0) ?? 0;
   const flaggedUrlEngines = result.urlReputation?.reduce((total, item) => item.stats
     ? total + item.stats.malicious + item.stats.suspicious
     : total, 0) ?? 0;
+  const canReportUrl = result.riskLevel === "HIGH"
+    || result.riskLevel === "CRITICAL"
+    || flaggedUrlEngines > 0
+    || result.urlThreat?.status === "known_malicious";
 
   function toggle(item: string) {
     setChecked((prev) => {
@@ -69,42 +94,54 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
     <div className="space-y-6">
       {result.urlFinding ? (
         <section className="overflow-hidden rounded-xl border border-line bg-panel">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-2 px-5 py-3">
-            <p className="text-xs font-medium text-text">
-              URL report <span className="text-faint">·</span> {new Date(result.createdAt).toLocaleString()}
-            </p>
-            <span className="rounded border border-line px-2 py-1 font-mono text-[10px] uppercase tracking-wide text-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-2 px-6 py-3 text-sm text-muted">
+            <span>URL report from {new Date(result.createdAt).toLocaleString()}</span>
+            <span className="rounded border border-line px-2 py-0.5 text-xs text-muted">
               {result.analysisMode === "ai" ? "AI-assisted" : "Local analysis"}
             </span>
+            {result.classification && (
+              <span className="rounded border border-line px-2 py-0.5 text-xs font-medium text-text">
+                {result.classification}
+              </span>
+            )}
           </div>
-          <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(260px,0.85fr)]">
-            <div className="flex min-w-0 items-center gap-5">
-              <RiskGauge score={result.riskScore} level={result.riskLevel} size={112} />
+
+          <div className="grid gap-8 p-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.9fr)]">
+            <div className="flex min-w-0 items-center gap-6">
+              <RiskGauge score={result.riskScore} level={result.riskLevel} size={120} />
               <div className="min-w-0">
-                <p className="font-mono text-[10px] uppercase tracking-wide text-faint">Scam risk overview</p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <p className="text-sm text-muted">Scam risk</p>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
                   <RiskBadge level={result.riskLevel} />
-                  <span className="text-xs text-muted">{result.category}</span>
+                  <span className="text-sm text-muted">{result.category}</span>
                 </div>
-                <p className="mt-3 break-all font-mono text-sm text-text">{result.urlFinding.url}</p>
-                <p className="mt-1 break-all text-xs text-brand">{result.urlFinding.domain}</p>
+                <p className="mt-4 break-all font-mono text-sm leading-relaxed text-text">{result.urlFinding.url}</p>
+                <p className="mt-1 break-all text-sm text-brand">{result.urlFinding.domain}</p>
               </div>
             </div>
-            <div className="grid content-center gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-faint">VirusTotal detections</p>
-                {totalUrlEngines > 0 ? (
-                  <p className={`mt-1 font-mono-num text-xl font-semibold ${flaggedUrlEngines > 0 ? "text-risk-high" : "text-risk-low"}`}>
-                    {flaggedUrlEngines}<span className="text-sm font-normal text-muted"> / {totalUrlEngines}</span>
-                  </p>
-                ) : (
-                  <p className="mt-1 text-sm font-medium text-muted">No completed report</p>
-                )}
-                <p className="mt-1 text-[11px] text-faint">malicious or suspicious engines</p>
+
+            <dl className="divide-y divide-line-soft self-center">
+              <div className="flex items-start justify-between gap-4 py-3 first:pt-0">
+                <dt>
+                  <span className="block text-sm font-medium text-text">VirusTotal</span>
+                  <span className="block text-sm text-muted">Engines flagging it as malicious or suspicious</span>
+                </dt>
+                <dd className="shrink-0 text-right">
+                  {totalUrlEngines > 0 ? (
+                    <span className={`font-mono-num text-xl font-semibold ${flaggedUrlEngines > 0 ? "text-risk-high" : "text-risk-low"}`}>
+                      {flaggedUrlEngines}<span className="text-base font-normal text-muted"> / {totalUrlEngines}</span>
+                    </span>
+                  ) : (
+                    <span className="text-sm font-medium text-muted">No completed report</span>
+                  )}
+                </dd>
               </div>
-              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-faint">URLhaus</p>
-                <p className={`mt-1 text-sm font-semibold ${
+              <div className="flex items-start justify-between gap-4 py-3">
+                <dt>
+                  <span className="block text-sm font-medium text-text">URLhaus</span>
+                  <span className="block text-sm text-muted">Independent threat lookup</span>
+                </dt>
+                <dd className={`shrink-0 text-right text-base font-semibold ${
                   result.urlThreat?.status === "known_malicious" ? "text-risk-critical"
                     : result.urlThreat?.status === "no_known_threat" ? "text-risk-low"
                       : "text-risk-medium"
@@ -113,301 +150,309 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
                     : result.urlThreat?.status === "no_known_threat" ? "No known threat"
                       : result.urlThreat?.status === "not_configured" ? "Not configured"
                       : "Unavailable"}
-                </p>
-                <p className="mt-1 text-[11px] text-faint">independent threat lookup</p>
+                </dd>
               </div>
-              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-faint">Connection</p>
-                <p className={`mt-1 text-sm font-medium ${result.urlFinding.protocol === "https" ? "text-risk-low" : "text-risk-high"}`}>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <dt className="text-sm font-medium text-text">Connection</dt>
+                <dd className={`text-base font-medium ${result.urlFinding.protocol === "https" ? "text-risk-low" : "text-risk-high"}`}>
                   {result.urlFinding.protocol.toUpperCase()}
-                </p>
+                </dd>
               </div>
-              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-faint">Confidence</p>
-                <p className="mt-1 text-sm font-medium text-text">{result.confidence}</p>
+              <div className="flex items-center justify-between gap-4 py-3 last:pb-0">
+                <dt className="text-sm font-medium text-text">Confidence</dt>
+                <dd className="text-base font-medium text-text">{result.confidence}</dd>
               </div>
-            </div>
+            </dl>
           </div>
+
           {result.summary && (
-            <div className="border-t border-line px-5 py-4">
-              <h3 className="text-xs font-semibold text-text">Summary</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">{result.summary}</p>
+            <div className="border-t border-line px-6 py-5">
+              <h3 className="text-base font-semibold text-text">Summary</h3>
+              <p className="mt-2 max-w-prose text-base leading-relaxed text-muted">{result.summary}</p>
             </div>
           )}
-          <p className="border-t border-line-soft px-5 py-2.5 text-[11px] leading-relaxed text-faint">
+          <p className="border-t border-line-soft px-6 py-3 text-sm leading-relaxed text-muted">
             Aggregated reputation is a signal, not a guarantee. A clean or unavailable result does not prove a link is safe.
           </p>
         </section>
       ) : (
-        <div className="flex flex-col items-center gap-6 rounded-xl border border-line bg-panel p-6 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col items-center gap-6 rounded-xl border border-line bg-panel p-6 sm:flex-row sm:justify-between">
           <div className="flex items-center gap-6">
             <RiskGauge score={result.riskScore} level={result.riskLevel} size={140} />
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Scam Risk Score</p>
-              <div className="mt-1.5">
+              <p className="text-sm text-muted">Scam risk score</p>
+              <div className="mt-2">
                 <RiskBadge level={result.riskLevel} className="text-sm" />
               </div>
-              <p className="mt-2 text-sm text-muted">{result.category}</p>
+              <p className="mt-2 text-base text-muted">{result.category}</p>
             </div>
           </div>
-          <div className="flex gap-6 text-center sm:text-right">
+          <dl className="flex gap-8 text-center sm:text-right">
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Confidence</p>
-              <p className="mt-1 text-sm font-medium text-text">{result.confidence}</p>
+              <dt className="text-sm text-muted">Confidence</dt>
+              <dd className="mt-1 text-base font-medium text-text">{result.confidence}</dd>
             </div>
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Indicators</p>
-              <p className="mt-1 text-sm font-medium text-text">{result.indicators.length} found</p>
+              <dt className="text-sm text-muted">Indicators</dt>
+              <dd className="mt-1 text-base font-medium text-text">{result.indicators.length} found</dd>
             </div>
-          </div>
+          </dl>
         </div>
       )}
 
+      {result.urlFinding && (
+        <LinkCommunityReport
+          domain={result.urlFinding.domain}
+          category={result.category}
+          canReport={canReportUrl}
+        />
+      )}
+
       {result.analysisMode && !result.urlFinding && (
-        <p className="text-xs text-muted">
+        <p className="text-sm text-muted">
           Analysis method:{" "}
           <span className={result.analysisMode === "ai" ? "font-semibold text-brand" : "font-semibold text-risk-medium"}>
             {result.analysisMode === "ai" ? "AI-assisted (Groq)" : "Local rule-based fallback"}
           </span>
-          {result.classification && <> · Classification: <strong>{result.classification}</strong></>}
+          {result.classification && <>. Classification: <strong className="text-text">{result.classification}</strong></>}
         </p>
       )}
       {result.cloudHistorySaved === false && (
-        <p role="status" className="text-xs text-risk-medium">
+        <p role="status" className="text-sm text-risk-medium">
           The analysis succeeded, but cloud history could not be saved. You can still view it in this browser's history.
         </p>
       )}
       {result.summary && !result.urlFinding && (
-        <div className="rounded-xl border border-line bg-panel p-5">
-          <h3 className="text-sm font-semibold text-text">Summary</h3>
-          <p className="mt-2 text-sm leading-relaxed text-muted">{result.summary}</p>
-        </div>
+        <Section title="Summary">
+          <p className="max-w-prose text-base leading-relaxed text-muted">{result.summary}</p>
+        </Section>
       )}
 
       {/* URL structural findings */}
       {result.urlFinding && (
-        <div className="rounded-xl border border-line bg-panel p-5">
-          <div className="flex items-center gap-2">
-            <Globe2 size={15} className="text-brand" />
-            <h3 className="text-sm font-semibold text-text">URL structure analysis</h3>
-          </div>
-          <div className="mt-4 grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+        <Section
+          title={
+            <span className="flex items-center gap-2">
+              <Globe2 size={16} className="text-brand" />
+              URL structure analysis
+            </span>
+          }
+        >
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-faint">Domain</p>
-              <p className="mt-1 truncate font-mono text-xs text-text">{result.urlFinding.domain}</p>
+              <dt className="text-sm text-muted">Domain</dt>
+              <dd className="mt-1 break-all font-mono text-sm text-text">{result.urlFinding.domain}</dd>
             </div>
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-faint">Protocol</p>
-              <p className={`mt-1 font-mono text-xs ${result.urlFinding.protocol === "https" ? "text-risk-low" : "text-risk-high"}`}>
+              <dt className="text-sm text-muted">Protocol</dt>
+              <dd className={`mt-1 font-mono text-sm ${result.urlFinding.protocol === "https" ? "text-risk-low" : "text-risk-high"}`}>
                 {result.urlFinding.protocol.toUpperCase()}
-              </p>
+              </dd>
             </div>
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-faint">Shortener</p>
-              <p className="mt-1 font-mono text-xs text-text">{result.urlFinding.isShortener ? "Yes" : "No"}</p>
+              <dt className="text-sm text-muted">Shortener</dt>
+              <dd className="mt-1 font-mono text-sm text-text">{result.urlFinding.isShortener ? "Yes" : "No"}</dd>
             </div>
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-faint">Subdomains</p>
-              <p className="mt-1 font-mono text-xs text-text">{result.urlFinding.subdomainCount}</p>
+              <dt className="text-sm text-muted">Subdomains</dt>
+              <dd className="mt-1 font-mono text-sm text-text">{result.urlFinding.subdomainCount}</dd>
             </div>
-          </div>
-          <div className="mt-4 space-y-1.5">
-            {result.urlFinding.issues.map((issue, i) => (
-              <p key={i} className="text-sm leading-relaxed text-muted">
-                • {issue}
-              </p>
-            ))}
-          </div>
-        </div>
+          </dl>
+          {result.urlFinding.issues.length > 0 && (
+            <div className="mt-5">
+              <BulletList items={result.urlFinding.issues} />
+            </div>
+          )}
+        </Section>
       )}
+
       {result.urlThreat && (
-        <div className="rounded-xl border border-line bg-panel p-5">
-          <h3 className="text-sm font-semibold text-text">Threat intelligence · {result.urlThreat.source}</h3>
-          <p className="mt-2 text-sm leading-relaxed text-muted">{result.urlThreat.detail}</p>
-          {result.urlThreat.threat && <p className="mt-1 text-xs text-risk-high">Threat: {result.urlThreat.threat}</p>}
-        </div>
+        <Section title={`Threat intelligence from ${result.urlThreat.source}`}>
+          <p className="max-w-prose text-base leading-relaxed text-muted">{result.urlThreat.detail}</p>
+          {result.urlThreat.threat && <p className="mt-2 text-sm text-risk-high">Threat: {result.urlThreat.threat}</p>}
+        </Section>
       )}
+
       {result.urlReputation && result.urlReputation.length > 0 && (
-        <div className="rounded-xl border border-line bg-panel p-5">
-          <div className="flex items-center gap-2">
-            <Globe2 size={15} className="text-brand" />
-            <h3 className="text-sm font-semibold text-text">Link reputation · VirusTotal</h3>
-          </div>
-          <p className="mt-2 text-xs leading-relaxed text-faint">
+        <Section
+          title={
+            <span className="flex items-center gap-2">
+              <Globe2 size={16} className="text-brand" />
+              Link reputation (VirusTotal)
+            </span>
+          }
+        >
+          <p className="max-w-prose text-sm leading-relaxed text-muted">
             Engine detections are not a definitive safety score. VirusTotal may add queried URLs to its community dataset.
           </p>
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 divide-y divide-line-soft rounded-lg border border-line bg-panel">
             {result.urlReputation.map((item, index) => {
               const enginesWithVerdicts = item.stats
                 ? item.stats.harmless + item.stats.malicious + item.stats.suspicious + item.stats.undetected
                 : 0;
               const flaggedEngines = item.stats ? item.stats.malicious + item.stats.suspicious : 0;
               return (
-                <div key={`${item.domain}-${index}`} className="rounded-lg border border-line-soft bg-panel-2 p-4">
+                <div key={`${item.domain}-${index}`} className="p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="truncate font-mono text-xs text-text" title={item.url}>{item.url}</p>
+                    <p className="min-w-0 break-all font-mono text-sm text-text" title={item.url}>{item.url}</p>
                     {item.permalink && (
                       <a
                         href={item.permalink}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-brand hover:underline"
+                        className={`inline-flex items-center gap-1 rounded text-sm text-brand hover:underline ${FOCUS}`}
                       >
-                        View report <ExternalLink size={12} />
+                        View report <ExternalLink size={13} />
                       </a>
                     )}
                   </div>
                   {item.stats && (
-                    <p className="mt-2 text-sm text-muted">
-                      <strong className={item.stats.malicious > 0 ? "text-risk-high" : "text-text"}>
+                    <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
+                      <strong className={`font-semibold ${item.stats.malicious > 0 ? "text-risk-high" : "text-text"}`}>
                         {flaggedEngines}/{enginesWithVerdicts} engines flagged
                       </strong>
-                      {" · "}{item.stats.malicious} malicious
-                      {" · "}{item.stats.suspicious} suspicious
-                      {" · "}{item.stats.harmless} harmless
-                      {" · "}{item.stats.undetected} undetected
-                      {item.stats.timeout > 0 && <> · {item.stats.timeout} timed out</>}
+                      <span>{item.stats.malicious} malicious</span>
+                      <span>{item.stats.suspicious} suspicious</span>
+                      <span>{item.stats.harmless} harmless</span>
+                      <span>{item.stats.undetected} undetected</span>
+                      {item.stats.timeout > 0 && <span>{item.stats.timeout} timed out</span>}
                     </p>
                   )}
-                  <p className="mt-2 text-xs leading-relaxed text-faint">{item.detail}</p>
+                  <p className="mt-2 max-w-prose text-sm leading-relaxed text-muted">{item.detail}</p>
                 </div>
               );
             })}
           </div>
           {(result.urlReputationSkipped ?? 0) > 0 && (
-            <p className="mt-3 text-xs text-risk-medium">
+            <p className="mt-3 text-sm text-risk-medium">
               {result.urlReputationSkipped} additional link(s) were not checked; VirusTotal checks are capped at two URLs per analysis to respect the free API quota.
             </p>
           )}
-        </div>
+        </Section>
       )}
 
       {result.evidence && result.evidence.length > 0 && (
-        <div className="rounded-xl border border-line bg-panel p-5">
-          <h3 className="text-sm font-semibold text-text">Evidence from the submitted content</h3>
-          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-muted">
-            {result.evidence.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
-          </ul>
-        </div>
+        <Section title="Evidence from the submitted content">
+          <BulletList items={result.evidence} />
+        </Section>
       )}
 
       {result.manipulationTechniques && result.manipulationTechniques.length > 0 && (
-        <div className="rounded-xl border border-line bg-panel p-5">
-          <h3 className="text-sm font-semibold text-text">Possible manipulation techniques</h3>
-          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-muted">
-            {result.manipulationTechniques.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
-          </ul>
-        </div>
+        <Section title="Possible manipulation techniques">
+          <BulletList items={result.manipulationTechniques} />
+        </Section>
       )}
 
       {result.limitations && result.limitations.length > 0 && (
-        <div className="rounded-xl border border-line bg-panel-2 p-5">
-          <h3 className="text-sm font-semibold text-text">What could not be verified</h3>
-          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-muted">
-            {result.limitations.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
-          </ul>
-        </div>
+        <section className="rounded-xl border border-line bg-panel-2 p-5">
+          <h3 className="text-base font-semibold text-text">What could not be verified</h3>
+          <div className="mt-3">
+            <BulletList items={result.limitations} />
+          </div>
+        </section>
       )}
 
       {/* Why this was flagged */}
-      <div>
-        <h3 className="text-sm font-semibold text-text">Why this was flagged</h3>
+      <Section title="Why this was flagged">
         {result.detectedIndicators && result.detectedIndicators.length > 0 && (
-          <div className="mt-3 rounded-lg border border-line bg-panel p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-faint">AI-detected indicators</p>
-            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-muted">
-              {result.detectedIndicators.map((indicator, index) => <li key={`${indicator}-${index}`}>{indicator}</li>)}
-            </ul>
+          <div className="mb-5">
+            <p className="text-sm font-medium text-text">Detected by AI</p>
+            <div className="mt-2">
+              <BulletList items={result.detectedIndicators} />
+            </div>
           </div>
         )}
         {result.indicators.length === 0 ? (
-          <p className="mt-3 text-sm text-muted">No specific supporting rule indicators were detected.</p>
+          <p className="text-base text-muted">No specific supporting rule indicators were detected.</p>
         ) : (
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             {result.indicators.map((ind) => (
               <IndicatorCard key={ind.id} indicator={ind} />
             ))}
           </div>
         )}
-      </div>
+      </Section>
 
       {/* AI Explanation */}
-      <div className="rounded-xl border border-line bg-panel p-5">
-        <h3 className="text-sm font-semibold text-text">
-          {result.analysisMode === "ai" ? "AI explanation" : result.analysisMode === "rule-based" ? "Rule-based explanation" : "Explanation"}
-        </h3>
-        <p className="mt-2.5 text-sm leading-relaxed text-muted">{result.explanation}</p>
-      </div>
+      <Section
+        title={result.analysisMode === "ai" ? "AI explanation" : result.analysisMode === "rule-based" ? "Rule-based explanation" : "Explanation"}
+      >
+        <p className="max-w-prose text-base leading-relaxed text-muted">{result.explanation}</p>
+      </Section>
 
       {/* Recommendation */}
-      <div className="rounded-xl border border-brand/25 bg-brand/[0.06] p-5">
-        <h3 className="text-sm font-semibold text-text">Recommended action</h3>
-        <p className="mt-2.5 text-sm leading-relaxed text-text/90">{result.recommendation}</p>
-      </div>
+      <section className="rounded-xl border border-brand/25 bg-brand/[0.06] p-5">
+        <h3 className="text-base font-semibold text-text">Recommended action</h3>
+        <p className="mt-2 max-w-prose text-base leading-relaxed text-text/90">{result.recommendation}</p>
+      </section>
 
       {/* Safety checklist */}
-      <div className="rounded-xl border border-line bg-panel p-5">
-        <h3 className="text-sm font-semibold text-text">Safety checklist</h3>
-        <div className="mt-3 space-y-2">
+      <Section title="Safety checklist">
+        <div className="-mx-2 space-y-1">
           {result.checklist.map((item) => (
             <button
               key={item}
+              type="button"
+              aria-pressed={checked.has(item)}
               onClick={() => toggle(item)}
-              className="flex w-full items-start gap-2.5 rounded-md p-1.5 text-left text-sm text-muted hover:bg-panel-2"
+              className={`flex w-full items-start gap-3 rounded-md p-2 text-left text-base leading-relaxed text-muted hover:bg-panel-2 ${FOCUS}`}
             >
               {checked.has(item) ? (
-                <CheckSquare size={16} className="mt-0.5 shrink-0 text-brand" />
+                <CheckSquare size={18} className="mt-1 shrink-0 text-brand" />
               ) : (
-                <Square size={16} className="mt-0.5 shrink-0 text-faint" />
+                <Square size={18} className="mt-1 shrink-0 text-muted" />
               )}
               <span className={checked.has(item) ? "text-faint line-through" : ""}>{item}</span>
             </button>
           ))}
         </div>
-      </div>
+      </Section>
 
       {/* Feedback */}
-      <div className="rounded-xl border border-line bg-panel p-5">
-        <h3 className="text-sm font-semibold text-text">Was this analysis helpful?</h3>
-        {feedbackError && <p role="alert" className="mt-2 text-xs text-risk-high">{feedbackError}</p>}
+      <Section title="Was this analysis helpful?">
+        {feedbackError && <p role="alert" className="mb-3 text-sm text-risk-high">{feedbackError}</p>}
         {feedbackGiven === null ? (
-          <div className="mt-3 flex gap-3">
+          <div className="flex gap-3">
             <button
+              type="button"
               onClick={() => { void giveFeedback(true); }}
-              className="inline-flex items-center gap-2 rounded-md border border-line px-4 py-2 text-sm text-muted hover:border-risk-low/40 hover:text-risk-low"
+              className={`inline-flex items-center gap-2 rounded-md border border-line px-5 py-2.5 text-sm font-medium text-muted hover:border-risk-low/40 hover:text-risk-low ${FOCUS}`}
             >
-              <ThumbsUp size={14} /> Yes
+              <ThumbsUp size={15} /> Yes
             </button>
             <button
+              type="button"
               onClick={() => { void giveFeedback(false); }}
-              className="inline-flex items-center gap-2 rounded-md border border-line px-4 py-2 text-sm text-muted hover:border-risk-critical/40 hover:text-risk-critical"
+              className={`inline-flex items-center gap-2 rounded-md border border-line px-5 py-2.5 text-sm font-medium text-muted hover:border-risk-critical/40 hover:text-risk-critical ${FOCUS}`}
             >
-              <ThumbsDown size={14} /> No
+              <ThumbsDown size={15} /> No
             </button>
           </div>
         ) : (
-          <div className="mt-3 space-y-3">
-            <p className="text-sm text-muted">Thanks for the feedback.</p>
+          <div className="space-y-3">
+            <p className="text-base text-muted">Thanks for the feedback.</p>
             {!commentSaved && (
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <input
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
+                  aria-label="Feedback comment"
                   placeholder="What could be improved? (optional)"
-                  className="flex-1 rounded-md border border-line bg-panel-2 px-3 py-2 text-sm text-text outline-none focus:border-brand/50"
+                  className="min-w-0 flex-1 rounded-md border border-line bg-panel-2 px-3 py-2.5 text-base text-text outline-none placeholder:text-faint focus:border-brand/50"
                 />
                 <button
+                  type="button"
                   onClick={() => { void submitComment(); }}
-                  className="rounded-md border border-line px-3 py-2 text-sm text-muted hover:text-text"
+                  className={`rounded-md border border-line px-5 py-2.5 text-sm font-medium text-muted hover:text-text ${FOCUS}`}
                 >
                   Send
                 </button>
               </div>
             )}
-            {commentSaved && <p className="text-xs text-brand">Comment saved — thank you.</p>}
+            {commentSaved && <p className="text-sm text-brand">Comment saved. Thank you.</p>}
           </div>
         )}
-      </div>
+      </Section>
     </div>
   );
 }

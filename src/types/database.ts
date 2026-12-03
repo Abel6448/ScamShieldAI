@@ -68,6 +68,20 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["community_reports"]["Insert"]>;
         Relationships: [];
       };
+      community_report_votes: {
+        Row: {
+          report_id: string;
+          user_id: string;
+          created_at: string;
+        };
+        Insert: {
+          report_id: string;
+          user_id: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["community_report_votes"]["Insert"]>;
+        Relationships: [];
+      };
       feedback: {
         Row: {
           id: string;
@@ -100,6 +114,15 @@ export interface Database {
           p_category: string;
         };
         Returns: { report_id: string; report_count: number }[];
+      };
+      record_community_report: {
+        Args: {
+          p_report_type: string;
+          p_indicator: string;
+          p_description: string;
+          p_category: string;
+        };
+        Returns: { report_id: string; report_count: number; already_reported: boolean }[];
       };
     };
     Enums: Record<string, never>;

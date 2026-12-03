@@ -3,6 +3,7 @@ import worker from "../worker/src/index";
 type TestEnv = {
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
+  ALLOWED_ORIGINS?: string;
   ALLOWED_ORIGIN?: string;
   URLHAUS_AUTH_KEY?: string;
   VIRUSTOTAL_API_KEY?: string;
@@ -16,11 +17,32 @@ function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-function makeRequest(path: string, method = "GET", body?: unknown): Request {
+function assertStrictJsonSchemaRequest(init?: RequestInit): void {
+  const body = JSON.parse(String(init?.body)) as {
+    response_format?: {
+      type?: string;
+      json_schema?: {
+        strict?: boolean;
+        schema?: { required?: string[]; additionalProperties?: boolean };
+      };
+    };
+  };
+  const format = body.response_format;
+  assert(
+    format?.type === "json_schema"
+      && format.json_schema?.strict === true
+      && format.json_schema.schema?.additionalProperties === false
+      && format.json_schema.schema.required?.includes("evidence"),
+    "Groq requests must require strict JSON Schema output for the full report",
+  );
+}
+
+function makeRequest(path: string, method = "GET", body?: unknown, origin?: string): Request {
   return new Request(`https://worker.test${path}`, {
     method,
     headers: {
       "CF-Connecting-IP": `test-${++requestId}`,
+      ...(origin ? { Origin: origin } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -29,6 +51,27 @@ function makeRequest(path: string, method = "GET", body?: unknown): Request {
 
 async function main() {
   const env: TestEnv = {};
+  env.ALLOWED_ORIGINS = "https://scamshieldai-591m.netlify.app, https://preview.scamshield.test";
+  const allowedPreflight = await worker.fetch(
+    makeRequest("/api/analyze", "OPTIONS", undefined, "https://scamshieldai-591m.netlify.app"),
+    env,
+  );
+  assert(
+    allowedPreflight.status === 204
+      && allowedPreflight.headers.get("Access-Control-Allow-Origin") === "https://scamshieldai-591m.netlify.app",
+    "preflight must allow an exact origin from the configured origin list",
+  );
+  const blockedPreflight = await worker.fetch(makeRequest("/api/analyze", "OPTIONS", undefined, "https://other.test"), env);
+  assert(
+    blockedPreflight.status === 204 && !blockedPreflight.headers.has("Access-Control-Allow-Origin"),
+    "preflight must not grant CORS access to an unconfigured origin",
+  );
+  env.ALLOWED_ORIGINS = undefined;
+  const localPreflight = await worker.fetch(makeRequest("/api/analyze", "OPTIONS", undefined, "http://localhost:5173"), env);
+  assert(
+    localPreflight.headers.get("Access-Control-Allow-Origin") === "http://localhost:5173",
+    "local Worker development must continue allowing the Vite origin by default",
+  );
   const health = await worker.fetch(makeRequest("/api/health"), env);
   const healthBody = await health.json() as { status: string; aiConfigured: boolean; virusTotalConfigured: boolean };
   assert(
@@ -55,17 +98,33 @@ async function main() {
     env.GROQ_API_KEY = "test-only-not-a-real-key";
     env.SUPABASE_URL = undefined;
     env.SUPABASE_PUBLISHABLE_KEY = undefined;
-    globalThis.fetch = async () => new Response(JSON.stringify({
-      choices: [{ message: { content: "{ malformed json" } }],
-    }), { status: 200 });
+    let malformedAttempts = 0;
+    globalThis.fetch = async (_input, init) => {
+      assertStrictJsonSchemaRequest(init);
+      malformedAttempts += 1;
+      return new Response(JSON.stringify({
+        choices: [{ finish_reason: "stop", message: { content: "{ malformed json" } }],
+      }), { status: 200 });
+    };
     const malformed = await worker.fetch(makeRequest("/api/analyze", "POST", { content: "hello", inputType: "message" }), env);
-    const malformedBody = await malformed.json() as { code: string };
-    assert(malformed.status === 502 && malformedBody.code === "AI_INVALID_RESPONSE", "malformed model JSON must be rejected");
+    const malformedBody = await malformed.json() as { code: string; error: string };
+    assert(
+      malformed.status === 502 && malformedBody.code === "AI_INVALID_RESPONSE"
+        && malformedAttempts === 2 && malformedBody.error.includes("after one retry"),
+      "malformed model JSON must be rejected after exactly one retry with a clear error",
+    );
 
-    globalThis.fetch = async () => new Response("provider unavailable", { status: 429 });
+    let providerAttempts = 0;
+    globalThis.fetch = async () => {
+      providerAttempts += 1;
+      return new Response("provider unavailable", { status: 429 });
+    };
     const unavailable = await worker.fetch(makeRequest("/api/analyze", "POST", { content: "hello", inputType: "message" }), env);
     const unavailableBody = await unavailable.json() as { code: string };
-    assert(unavailable.status === 502 && unavailableBody.code === "AI_PROVIDER_ERROR", "provider failures must be reported safely");
+    assert(
+      unavailable.status === 502 && unavailableBody.code === "AI_PROVIDER_ERROR" && providerAttempts === 1,
+      "provider failures must be reported safely without retrying non-format errors",
+    );
 
     const content = "Send your OTP immediately.";
     const analysis = {
@@ -82,21 +141,78 @@ async function main() {
       confidence: "HIGH",
       limitations: ["The sender identity cannot be verified."],
     };
-    globalThis.fetch = async () => new Response(JSON.stringify({
-      choices: [{ message: { content: JSON.stringify(analysis) } }],
-    }), { status: 200 });
+    let retryAttempts = 0;
+    globalThis.fetch = async (_input, init) => {
+      assertStrictJsonSchemaRequest(init);
+      retryAttempts += 1;
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: retryAttempts === 1 ? "length" : "stop",
+          message: { content: JSON.stringify(analysis) },
+        }],
+      }), { status: 200 });
+    };
     const valid = await worker.fetch(makeRequest("/api/analyze", "POST", { content, inputType: "message" }), env);
     const validBody = await valid.json() as { analysisMode: string; evidence: string[]; riskScore: number };
-    assert(valid.status === 200 && validBody.analysisMode === "ai", "valid model output must be labelled AI");
+    assert(
+      valid.status === 200 && validBody.analysisMode === "ai" && retryAttempts === 2,
+      "truncated model output must be retried once before accepting a complete report",
+    );
     assert(validBody.evidence.includes("Send your OTP"), "the validated report must retain input evidence");
     assert(validBody.riskScore >= 70, "supporting rules must not lower the AI risk score");
+
+    const reportWithoutConfidence = Object.fromEntries(
+      Object.entries(analysis).filter(([field]) => field !== "confidence"),
+    );
+    let missingFieldAttempts = 0;
+    globalThis.fetch = async (_input, init) => {
+      assertStrictJsonSchemaRequest(init);
+      missingFieldAttempts += 1;
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify(missingFieldAttempts === 1 ? reportWithoutConfidence : analysis),
+          },
+        }],
+      }), { status: 200 });
+    };
+    const missingFieldResponse = await worker.fetch(
+      makeRequest("/api/analyze", "POST", { content, inputType: "message" }),
+      env,
+    );
+    assert(
+      missingFieldResponse.status === 200 && missingFieldAttempts === 2,
+      "reports missing a required field must be retried and accepted only after full validation",
+    );
+
+    let extraFieldAttempts = 0;
+    globalThis.fetch = async (_input, init) => {
+      assertStrictJsonSchemaRequest(init);
+      extraFieldAttempts += 1;
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: "stop",
+          message: { content: JSON.stringify({ ...analysis, unexpectedField: "not allowed" }) },
+        }],
+      }), { status: 200 });
+    };
+    const extraFieldResponse = await worker.fetch(
+      makeRequest("/api/analyze", "POST", { content, inputType: "message" }),
+      env,
+    );
+    const extraFieldBody = await extraFieldResponse.json() as { code: string };
+    assert(
+      extraFieldResponse.status === 502 && extraFieldBody.code === "AI_INVALID_RESPONSE" && extraFieldAttempts === 2,
+      "unexpected report fields must remain invalid after exactly one retry",
+    );
 
     const noVirusTotalKeyContent = "Review https://open-checking.site/link.";
     env.VIRUSTOTAL_API_KEY = undefined;
     globalThis.fetch = async (input) => {
       assert(String(input) === "https://api.groq.com/openai/v1/chat/completions", "missing VirusTotal configuration must not send links to an external API");
       return new Response(JSON.stringify({
-        choices: [{ message: { content: JSON.stringify({ ...analysis, evidence: ["https://open-checking.site/link"] }) } }],
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ ...analysis, evidence: ["https://open-checking.site/link"] }) } }],
       }), { status: 200 });
     };
     const noVirusTotalKeyResponse = await worker.fetch(
@@ -127,7 +243,7 @@ async function main() {
     globalThis.fetch = async (input, init) => {
       if (String(input) === "https://api.groq.com/openai/v1/chat/completions") {
         return new Response(JSON.stringify({
-          choices: [{ message: { content: JSON.stringify(linkedAnalysis) } }],
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify(linkedAnalysis) } }],
         }), { status: 200 });
       }
 
@@ -167,7 +283,7 @@ async function main() {
     globalThis.fetch = async (input, init) => {
       if (String(input) === "https://api.groq.com/openai/v1/chat/completions") {
         return new Response(JSON.stringify({
-          choices: [{ message: { content: JSON.stringify(newUrlAnalysis) } }],
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify(newUrlAnalysis) } }],
         }), { status: 200 });
       }
       if (String(input).startsWith("https://www.virustotal.com/api/v3/urls/")) {
@@ -197,11 +313,20 @@ async function main() {
     );
 
     analysis.evidence = ["this phrase is not in the submitted text"];
-    globalThis.fetch = async () => new Response(JSON.stringify({
-      choices: [{ message: { content: JSON.stringify(analysis) } }],
-    }), { status: 200 });
+    let evidenceAttempts = 0;
+    globalThis.fetch = async (_input, init) => {
+      assertStrictJsonSchemaRequest(init);
+      evidenceAttempts += 1;
+      return new Response(JSON.stringify({
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify(analysis) } }],
+      }), { status: 200 });
+    };
     const inventedEvidence = await worker.fetch(makeRequest("/api/analyze", "POST", { content, inputType: "message" }), env);
-    assert(inventedEvidence.status === 502, "evidence not present in the input must be rejected");
+    const inventedEvidenceBody = await inventedEvidence.json() as { code: string };
+    assert(
+      inventedEvidence.status === 502 && inventedEvidenceBody.code === "AI_INVALID_RESPONSE" && evidenceAttempts === 2,
+      "evidence not present in the input must remain rejected after exactly one retry",
+    );
 
     env.SUPABASE_URL = "https://supabase.test";
     env.SUPABASE_PUBLISHABLE_KEY = "test-publishable-key";
@@ -225,6 +350,53 @@ async function main() {
     };
     const invalidReport = await worker.fetch(invalidReportRequest, env);
     assert(invalidReport.status === 400, "community report input must be validated for authenticated users");
+
+    let sawReportRpc = false;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/auth/v1/user")) {
+        return new Response(JSON.stringify({ id: "user-123" }), { status: 200 });
+      }
+      assert(
+        String(input) === "https://supabase.test/rest/v1/rpc/record_community_report",
+        "community report submissions must use the authenticated aggregation RPC",
+      );
+      const requestHeaders = new Headers(init?.headers);
+      const rpcBody = JSON.parse(String(init?.body)) as {
+        p_report_type: string;
+        p_indicator: string;
+        p_category: string;
+        p_description: string;
+      };
+      sawReportRpc = requestHeaders.get("Authorization") === "Bearer user-access-token"
+        && requestHeaders.get("apikey") === "test-publishable-key"
+        && rpcBody.p_report_type === "url"
+        && rpcBody.p_indicator === "suspicious.example";
+      return new Response(JSON.stringify([{
+        report_id: "report-123",
+        report_count: 2,
+        already_reported: false,
+      }]), { status: 200 });
+    };
+    const reportRequest = new Request("https://worker.test/api/reports", {
+      method: "POST",
+      headers: {
+        "CF-Connecting-IP": `test-${++requestId}`,
+        "Content-Type": "application/json",
+        "Authorization": "Bearer user-access-token",
+      },
+      body: JSON.stringify({
+        reportType: "url",
+        indicator: "https://suspicious.example/private/path?token=example",
+        category: "Malicious Link",
+        description: "The site impersonates my bank and requests login credentials.",
+      }),
+    });
+    const reportResponse = await worker.fetch(reportRequest, env);
+    const reportBody = await reportResponse.json() as { submitted: boolean; reportCount: number };
+    assert(
+      reportResponse.status === 201 && reportBody.submitted && reportBody.reportCount === 2 && sawReportRpc,
+      "authenticated community reports must return the aggregated count",
+    );
 
     let sawUserToken = false;
     globalThis.fetch = async (input, init) => {

@@ -1,7 +1,6 @@
 import type { AnalysisResult, InputType, UrlReputation } from "../types";
+import { getApiUrl } from "./apiConfig";
 import { getAccessToken } from "./supabase";
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "";
 
 export class AnalysisApiError extends Error {
   readonly code?: string;
@@ -18,10 +17,33 @@ export class AnalysisApiError extends Error {
 
 export async function analyzeWithAi(content: string, inputType: InputType): Promise<AnalysisResult> {
   const endpoint = inputType === "url" ? "/api/analyze-url" : "/api/analyze";
-  let response: Response;
+  let url: string;
   try {
-    const token = await getAccessToken();
-    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    url = getApiUrl(endpoint);
+  } catch (error) {
+    console.error("[analysis-api] API URL configuration error", { endpoint });
+    throw new AnalysisApiError(
+      error instanceof Error ? error.message : "The analysis API URL is not configured.",
+      "API_NOT_CONFIGURED",
+    );
+  }
+
+  let response: Response;
+  let token: string | null;
+  try {
+    token = await getAccessToken();
+  } catch (error) {
+    console.error("[analysis-api] Could not retrieve the Supabase session", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw new AnalysisApiError(
+      "The sign-in session could not be checked. Please retry or sign in again.",
+      "AUTH_SESSION_ERROR",
+    );
+  }
+
+  try {
+    response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -29,7 +51,11 @@ export async function analyzeWithAi(content: string, inputType: InputType): Prom
       },
       body: JSON.stringify({ content, inputType }),
     });
-  } catch {
+  } catch (error) {
+    console.error("[analysis-api] Worker request could not be reached", {
+      endpoint,
+      error: error instanceof Error ? error.message : String(error),
+    });
     throw new AnalysisApiError("The analysis server could not be reached. Check that the Worker is running.");
   }
 
@@ -38,6 +64,11 @@ export async function analyzeWithAi(content: string, inputType: InputType): Prom
     const error = typeof payload === "object" && payload !== null
       ? payload as { error?: unknown; code?: unknown }
       : {};
+    console.error("[analysis-api] Worker returned an error", {
+      endpoint,
+      status: response.status,
+      code: typeof error.code === "string" ? error.code : undefined,
+    });
     throw new AnalysisApiError(
       typeof error.error === "string" ? error.error : "AI analysis failed.",
       typeof error.code === "string" ? error.code : undefined,
@@ -45,6 +76,11 @@ export async function analyzeWithAi(content: string, inputType: InputType): Prom
   }
 
   if (!isAnalysisResult(payload)) {
+    console.error("[analysis-api] Worker returned an invalid report", {
+      endpoint,
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+    });
     throw new AnalysisApiError("The analysis server returned an invalid report.", "INVALID_REPORT");
   }
   return payload;

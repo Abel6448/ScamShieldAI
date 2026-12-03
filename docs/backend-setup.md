@@ -42,34 +42,53 @@ Set `VIRUSTOTAL_API_KEY` in the ignored local `.dev.vars` file or as a Cloudflar
 
 When configured, the Worker extracts up to two distinct public HTTP(S) URLs from the submitted message, email, job offer, or URL input and requests their VirusTotal reports. If a URL has no report yet, the Worker submits it for scanning; a new scan may still be pending, in which case re-analyze later to retrieve its report. The two-URL cap keeps a worst-case request within the free API's 4-interaction-per-minute limit. The UI displays engine verdict counts, not a computed safe score. A missing report, an undetected URL, or zero malicious detections is not proof of safety. VirusTotal's [API documentation](https://docs.virustotal.com/reference/scan-url) warns that URLs queried or submitted through the API are added to its dataset and made accessible to the community. Do not analyze private, confidential, or personally identifying URLs. The Worker handles rate-limit responses without failing the overall scam analysis. When signed-in users save cloud history, full URL paths and query strings are removed from stored URL reputation and previews.
 
+## Screenshot OCR and privacy
+
+The Analyzer accepts PNG, JPG, and WEBP images up to 10 MB. It validates the declared format, file signature, decodability, and image dimensions before previewing. Tesseract.js performs English OCR in the user's browser; the screenshot itself is not sent to the Worker, Groq, Supabase, VirusTotal, or URLhaus, and the application does not persist the image. The free Tesseract worker, WebAssembly core, and English language model are downloaded from public CDNs, so first use requires a network connection. No OCR API key or paid service is required.
+
+Users can review and edit extracted text before analysis. If they choose AI analysis, only that text is sent to the configured Cloudflare Worker and Groq; URL reputation services may separately receive extracted public URLs when configured. Choosing local rule-based analysis keeps the text in the browser. The extracted text follows the existing scan-history behavior (guest preview/history in browser storage, signed-in result in private cloud history subject to its privacy redactions). OCR may miss or misread text; users should verify the extraction before relying on a result.
+
 ## Supabase setup
 
 1. The existing Supabase project already has its schema migration applied. Do not run it again. For a separate, newly created project only, open the SQL Editor and run [`supabase/migrations/202612010001_initial_schema.sql`](../supabase/migrations/202612010001_initial_schema.sql).
+2. Apply [`supabase/migrations/202612040001_community_report_votes.sql`](../supabase/migrations/202612040001_community_report_votes.sql) once to the existing project to enable authenticated, one-report-per-account community counts.
 3. Copy the project URL and publishable key to `.env` as `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Legacy anon keys are also accepted.
 4. Configure `SUPABASE_URL` and the public `SUPABASE_PUBLISHABLE_KEY` for the Worker. The Worker combines that public key with each verified user's access token so Supabase RLS policies are applied to history and reports. The service-role key is not needed by this integration.
-5. Configure the Supabase Auth email-confirmation and redirect URL settings for the local Vite origin (`http://localhost:5173`) and the deployed site.
+5. Keep Supabase Auth email confirmation enabled and configure its redirect URL settings for the local Vite origin (`http://localhost:5173`) and the deployed site. The signup UI uses a generic response for duplicate addresses; email confirmation also prevents a session from being issued only for newly registered addresses.
 
-The existing migration creates profiles from Supabase Auth users, private scan history, community reports, feedback, indexes, and Row Level Security policies. It has already been applied for this project; do not run it again as part of this setup. Cloud scan records keep a short preview and the structured result, not the original full message. Users can delete history from the History page. Community reports are public, but reporter identifiers are not selectable by public clients. Report submission requires a signed-in user and inserts through the publishable client under RLS.
+The existing migration creates profiles from Supabase Auth users, private scan history, community reports, feedback, indexes, and Row Level Security policies. It has already been applied for this project; do not run it again as part of this setup. Cloud scan records keep a short preview and the structured result, not the original full message. Users can delete history from the History page. Community reports are public, but reporter identifiers are not selectable by public clients. Report submission requires a signed-in user and uses an authenticated database function; each account can contribute only once to a given indicator's count.
 
 ## Netlify frontend deployment
 
 The repository includes `netlify.toml` for the Vite build (`npm run build`, published from `dist`) and React Router fallback. Connect the GitHub repository to Netlify and deploy the `main` branch.
 
-The frontend needs these Netlify environment variables for the hosted services:
+The frontend needs these Netlify environment variables for the hosted services. Configure them in Netlify for the production deploy context and trigger a new deploy after changing them:
 
 - `VITE_API_BASE_URL`: the deployed Cloudflare Worker origin, with no trailing slash.
 - `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`: the existing Supabase project URL and publishable key, if using Supabase features.
 
-Deploy the frontend once to obtain its `netlify.app` origin, set that exact origin as the Worker `ALLOWED_ORIGIN`, and deploy the Worker. Then set `VITE_API_BASE_URL` in Netlify and trigger a new frontend deployment. Set Groq, VirusTotal, and any other private provider keys only as Cloudflare Worker secrets; never put them in Netlify frontend variables or `VITE_` variables. Update Supabase Auth redirect URLs to include the deployed frontend origin.
+The local `.env` file is ignored by Git and is not sent to Netlify. It may set `VITE_API_BASE_URL=http://localhost:8787` for local development; do not copy this value into Netlify. If `VITE_API_BASE_URL` is missing from a production build, AI analysis will report a configuration error rather than sending requests to Netlify's own `/api/...` path.
+
+Deploy the frontend once to obtain its `netlify.app` origin, set that exact origin in Cloudflare as `ALLOWED_ORIGINS`, and deploy the Worker. Multiple exact origins can be comma-separated for preview deployments; do not use `*`. Set the deployed Worker origin as `VITE_API_BASE_URL` in Netlify and trigger a new frontend deployment. Set Groq, VirusTotal, and any other private provider keys only as Cloudflare Worker secrets; never put them in Netlify frontend variables or `VITE_` variables. Update Supabase Auth redirect URLs to include the deployed frontend origin.
 
 ## Cloudflare Worker setup
 
 1. Install dependencies with `npm install`.
 2. Sign in with `npx wrangler login`.
 3. Set `GROQ_API_KEY` and, optionally, `URLHAUS_AUTH_KEY` with `npx wrangler secret put`. Configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` as Worker variables. The Supabase URL and publishable key are not service-role secrets. The app does not use a service-role key for normal database operations; if you previously configured one, it can be removed from Worker secrets.
-4. Update `ALLOWED_ORIGIN` in `wrangler.toml` to the exact deployed frontend origin before deployment.
+4. Configure the Cloudflare Worker variable `ALLOWED_ORIGINS` to the exact deployed frontend origin(s). Local development defaults to `http://localhost:5173`; production must not rely on that default.
 5. Run `npm run worker:typecheck`, then `npm run worker:dev` for local testing.
 6. Deploy with `npm run worker:deploy`. Set the deployed Worker URL as `VITE_API_BASE_URL` in the frontend build environment.
+
+### Production deployment checklist
+
+- Netlify production environment: `VITE_API_BASE_URL=https://<your-worker>.<your-account>.workers.dev` (no trailing slash).
+- Netlify, if using Supabase: `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
+- Cloudflare Worker variable: `ALLOWED_ORIGINS=http://localhost:5173,https://scamshieldai-591m.netlify.app` (replace the production origin if your Netlify site URL changes; add only exact preview origins if needed).
+- Cloudflare Worker secret: `GROQ_API_KEY` (required for AI analysis).
+- Optional Cloudflare Worker secrets: `VIRUSTOTAL_API_KEY`, `URLHAUS_AUTH_KEY`.
+- Optional Cloudflare Worker variables for Supabase history: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`. Never configure a Supabase service-role key.
+- After setting/changing values: deploy the Worker and rebuild/redeploy the Netlify frontend. Verify `GET https://<your-worker>.<your-account>.workers.dev/api/health` reports `status: "ok"` and `aiConfigured: true`; then submit a real test scan from the deployed site.
 
 The Worker uses a Cloudflare rate-limit binding in deployment and a per-isolate in-memory limiter as a local fallback. Cloudflare documents this binding as approximate per location, so it is a basic abuse limit, not a strict global quota. The worker limits content size and length, caps model output tokens, validates model JSON, verifies Supabase sessions server-side, and does not fetch submitted URLs.
 

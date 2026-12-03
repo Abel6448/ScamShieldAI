@@ -1,7 +1,6 @@
 import type { AnalysisResult, InputType } from "../types";
+import { getApiUrl } from "./apiConfig";
 import { getAccessToken, supabase } from "./supabase";
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "";
 
 export interface CommunityReport {
   id: string;
@@ -12,6 +11,27 @@ export interface CommunityReport {
   reported_at: string;
   verification_status: string;
   report_count: number;
+}
+
+export interface CommunityReportSubmission {
+  reportId: string;
+  reportCount: number;
+  alreadyReported: boolean;
+}
+
+export function reportStatusLabel(status: string): string {
+  switch (status) {
+    case "unverified":
+      return "Unverified";
+    case "reviewed":
+      return "Reviewed · not confirmed";
+    case "confirmed":
+      return "Confirmed";
+    case "rejected":
+      return "Rejected";
+    default:
+      return "Status unavailable";
+  }
 }
 
 interface CloudHistoryItem {
@@ -27,7 +47,7 @@ interface CloudHistoryItem {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await getAccessToken();
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(getApiUrl(path), {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -95,28 +115,65 @@ export async function getCommunityReports(query = ""): Promise<CommunityReport[]
     .slice(0, 100);
 }
 
+export async function getUrlCommunityReport(domain: string): Promise<CommunityReport | null> {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const normalizedDomain = domain.trim().toLowerCase();
+  const { data, error } = await supabase
+    .from("community_reports")
+    .select("id,report_type,indicator,description,category,reported_at,verification_status,report_count")
+    .eq("report_type", "url")
+    .eq("indicator", normalizedDomain)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+function normalizeReportIndicator(reportType: string, indicator: string): string {
+  const trimmed = indicator.trim();
+  if (reportType !== "url") return trimmed;
+  try {
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const url = new URL(candidate);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname.includes(".")) throw new Error();
+    return url.hostname.toLowerCase();
+  } catch {
+    throw new Error("Enter a valid website domain or HTTP(S) URL to report.");
+  }
+}
+
 export async function submitCommunityReport(report: {
   reportType: string;
   indicator: string;
   category: string;
   description: string;
-}): Promise<void> {
+}): Promise<CommunityReportSubmission> {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error: authError } = await supabase.auth.getUser();
   if (authError) throw authError;
   if (!data.user) throw new Error("Sign in to submit a community report.");
 
-  const { error } = await supabase.from("community_reports").insert({
-    report_type: report.reportType,
-    indicator: report.indicator.trim(),
-    category: report.category.trim(),
-    description: report.description.trim(),
-    reporter_id: data.user.id,
+  const { data: result, error } = await supabase.rpc("record_community_report", {
+    p_report_type: report.reportType,
+    p_indicator: normalizeReportIndicator(report.reportType, report.indicator),
+    p_category: report.category.trim(),
+    p_description: report.description.trim(),
   });
-  if (error) {
-    if (error.code === "23505") throw new Error("This indicator has already been reported for this report type.");
-    throw error;
+  if (error) throw error;
+  const submission = result[0];
+  if (
+    !submission
+    || typeof submission.report_id !== "string"
+    || !Number.isInteger(submission.report_count)
+    || submission.report_count < 1
+    || typeof submission.already_reported !== "boolean"
+  ) {
+    throw new Error("The report service returned an invalid response.");
   }
+  return {
+    reportId: submission.report_id,
+    reportCount: submission.report_count,
+    alreadyReported: submission.already_reported,
+  };
 }
 
 export async function saveCloudFeedback(feedback: {

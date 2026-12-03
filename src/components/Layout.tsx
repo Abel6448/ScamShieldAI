@@ -12,6 +12,7 @@ import {
   Menu,
   X,
   LogOut,
+  LogIn,
   FileWarning,
 } from "lucide-react";
 import { supabase } from "../services/supabase";
@@ -27,13 +28,15 @@ const NAV_ITEMS = [
   { to: "/reports", label: "Community Reports", icon: FileWarning },
 ];
 
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
+
 function Brand() {
   return (
-    <div className="flex items-center gap-2.5 px-1">
-      <div className="flex h-8 w-8 items-center justify-center rounded-md border border-brand/30 bg-brand/10">
-        <ShieldCheck size={17} className="text-brand" />
+    <div className="flex items-center gap-3 px-1">
+      <div className="flex h-9 w-9 items-center justify-center rounded-md border border-brand/30 bg-brand/10">
+        <ShieldCheck size={18} className="text-brand" />
       </div>
-      <span className="font-mono text-[15px] font-semibold tracking-tight text-text">
+      <span className="font-mono text-base font-semibold tracking-tight text-text">
         ScamShield<span className="text-brand"> AI</span>
       </span>
     </div>
@@ -43,33 +46,58 @@ function Brand() {
 export default function Layout() {
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(() => Boolean(supabase));
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabase) return;
-    void supabase.auth.getSession().then(({ data }) => setEmail(data.session?.user.email ?? null));
+    let active = true;
+    void supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setAuthError("Account status could not be checked. Try refreshing the page.");
+        else setEmail(data.session?.user.email ?? null);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthError("Account status could not be checked. Try refreshing the page.");
+        setAuthLoading(false);
+      });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       setEmail(session?.user.email ?? null);
+      setAuthError(null);
+      setAuthLoading(false);
     });
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
   }, []);
 
   async function handleSignOut() {
     if (!supabase) return;
-    const { error } = await supabase.auth.signOut();
-    if (error) console.error("Sign out failed.");
+    setAuthError(null);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) setAuthError("Sign out could not be completed. Please try again.");
+    } catch {
+      setAuthError("Sign out could not be completed. Please try again.");
+    }
   }
 
   return (
     <div className="min-h-screen bg-ink lg:flex">
       {/* Mobile top bar */}
-      <header className="flex items-center justify-between border-b border-line bg-ink px-4 py-3 lg:hidden">
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-line bg-ink px-4 py-3 lg:hidden">
         <Brand />
         <button
           aria-label={open ? "Close menu" : "Open menu"}
+          aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="rounded-md border border-line p-2 text-muted"
+          className={`rounded-md border border-line p-2.5 text-muted hover:text-text ${FOCUS}`}
         >
-          {open ? <X size={18} /> : <Menu size={18} />}
+          {open ? <X size={20} /> : <Menu size={20} />}
         </button>
       </header>
       {open && (
@@ -81,65 +109,90 @@ export default function Layout() {
               end={item.end}
               onClick={() => setOpen(false)}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-md px-3 py-2.5 text-sm ${
-                  isActive ? "bg-brand/10 text-brand" : "text-muted"
+                `flex items-center gap-3 rounded-md px-3 py-3 text-base ${FOCUS} ${
+                  isActive ? "bg-brand/10 font-medium text-brand" : "text-muted"
                 }`
               }
             >
-              <item.icon size={16} />
+              <item.icon size={18} />
               {item.label}
             </NavLink>
           ))}
-          {email ? (
-            <button onClick={handleSignOut} className="flex items-center gap-3 px-3 py-2.5 text-sm text-muted">
-              <LogOut size={16} /> Sign out
-            </button>
-          ) : (
-            <NavLink to="/login" onClick={() => setOpen(false)} className="flex items-center gap-3 px-3 py-2.5 text-sm text-muted">
-              <LogOut size={16} /> Sign in
-            </NavLink>
-          )}
+          <div className="mt-2 border-t border-line pt-2">
+            {authLoading ? (
+              <p className="px-3 py-3 text-sm text-muted">Checking account…</p>
+            ) : email ? (
+              <button
+                onClick={handleSignOut}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-3 text-left text-base text-muted ${FOCUS}`}
+              >
+                <LogOut size={18} /> Sign out
+              </button>
+            ) : (
+              <NavLink
+                to="/login"
+                onClick={() => setOpen(false)}
+                className={`flex items-center gap-3 rounded-md px-3 py-3 text-base text-muted ${FOCUS}`}
+              >
+                <LogIn size={18} /> Sign in
+              </NavLink>
+            )}
+          </div>
+          {authError && <p role="alert" className="px-3 py-2 text-xs text-risk-high">{authError}</p>}
         </nav>
       )}
 
       {/* Desktop sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-panel px-4 py-6 lg:flex">
+      <aside className="hidden w-64 shrink-0 flex-col overflow-y-auto border-r border-line bg-panel px-4 py-6 lg:sticky lg:top-0 lg:flex lg:h-screen">
         <Brand />
-        <nav className="mt-8 flex flex-1 flex-col gap-0.5">
+        <nav className="mt-8 flex flex-1 flex-col gap-1">
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.end}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors ${
+                `flex items-center gap-3 rounded-md px-3 py-2.5 text-[15px] transition-colors ${FOCUS} ${
                   isActive
-                    ? "bg-brand/10 text-brand"
+                    ? "bg-brand/10 font-medium text-brand"
                     : "text-muted hover:bg-panel-2 hover:text-text"
                 }`
               }
             >
-              <item.icon size={16} />
+              <item.icon size={18} />
               {item.label}
             </NavLink>
           ))}
         </nav>
-        <div className="rounded-lg border border-line-soft bg-panel-2 px-3 py-3">
-          <p className="text-[11px] leading-relaxed text-faint">
-            Guest scans stay in this browser. AI scans use the configured server; signed-in history can sync to your private account.
-          </p>
-        </div>
-        <div className="mt-3 border-t border-line pt-3">
-          {email ? (
+        <p className="rounded-lg border border-line-soft bg-panel-2 px-3 py-3 text-xs leading-relaxed text-muted">
+          Guest scans stay in this browser. AI scans use the configured server; signed-in history can sync to your private account.
+        </p>
+        <div className="mt-3 border-t border-line pt-4">
+          {authLoading ? (
+            <p className="px-1 text-sm text-muted">Checking account…</p>
+          ) : email ? (
             <div className="flex items-center justify-between gap-2">
-              <NavLink to="/profile" className="truncate text-xs text-muted hover:text-brand" title={email}>{email}</NavLink>
-              <button onClick={handleSignOut} aria-label="Sign out" className="rounded p-1.5 text-muted hover:text-text">
-                <LogOut size={14} />
+              <NavLink
+                to="/profile"
+                className={`truncate rounded text-sm text-muted hover:text-brand ${FOCUS}`}
+                title={email}
+              >
+                {email}
+              </NavLink>
+              <button
+                onClick={handleSignOut}
+                aria-label="Sign out"
+                className={`rounded p-2 text-muted hover:text-text ${FOCUS}`}
+              >
+                <LogOut size={16} />
               </button>
             </div>
           ) : (
-            <NavLink to="/login" className="text-xs text-brand hover:underline">Sign in / Create account</NavLink>
+            <NavLink to="/login" className={`rounded text-sm text-brand hover:underline ${FOCUS}`}>
+              Sign in / Create account
+            </NavLink>
           )}
+          {authError && <p role="alert" className="mt-2 px-1 text-xs text-risk-high">{authError}</p>}
         </div>
       </aside>
 

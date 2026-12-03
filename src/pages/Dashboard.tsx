@@ -16,10 +16,10 @@ import {
 import { useHistoryData } from "../hooks/useHistoryData";
 import StatCard from "../components/StatCard";
 import RiskBadge from "../components/RiskBadge";
-import { getCommunityReports, type CommunityReport } from "../services/cloudData";
+import { getCommunityReports, reportStatusLabel, type CommunityReport } from "../services/cloudData";
 
 const HOW_IT_WORKS = [
-  { title: "Paste", desc: "Drop in a suspicious message, email, job offer, payment request, or link.", icon: ClipboardPaste },
+  { title: "Add content", desc: "Paste suspicious text or upload a screenshot of a message, offer, payment request, or link.", icon: ClipboardPaste },
   { title: "Analyze", desc: "AI interprets the content, supported by transparent local scam indicators.", icon: ScanText },
   { title: "Understand", desc: "See exactly which patterns were flagged, and why they matter.", icon: BrainCircuit },
   { title: "Stay Safe", desc: "Follow a clear, specific recommendation before you act on it.", icon: Eye },
@@ -217,8 +217,12 @@ export default function Dashboard() {
                 <article key={report.id} className="rounded-lg border border-line bg-panel p-4">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="break-all text-sm font-medium text-text">{report.indicator}</h3>
-                    <span className="shrink-0 rounded border border-risk-medium/30 bg-risk-medium/10 px-1.5 py-0.5 text-[9px] uppercase text-risk-medium">
-                      {report.verification_status}
+                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] uppercase ${
+                      report.verification_status === "confirmed"
+                        ? "border-risk-low/30 bg-risk-low/10 text-risk-low"
+                        : "border-risk-medium/30 bg-risk-medium/10 text-risk-medium"
+                    }`}>
+                      {reportStatusLabel(report.verification_status)}
                     </span>
                   </div>
                   <p className="mt-2 line-clamp-2 text-xs text-muted">{report.description}</p>

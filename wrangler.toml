@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 
 [vars]
 GROQ_MODEL = "openai/gpt-oss-20b"
-ALLOWED_ORIGIN = "http://localhost:5173"
+ALLOWED_ORIGINS = "http://localhost:5173,https://scamshieldai-591m.netlify.app"
 
 [[ratelimits]]
 name = "RATE_LIMITER"

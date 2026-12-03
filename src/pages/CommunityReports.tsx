@@ -1,5 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { getCommunityReports, submitCommunityReport, type CommunityReport } from "../services/cloudData";
+import {
+  getCommunityReports,
+  reportStatusLabel,
+  submitCommunityReport,
+  type CommunityReport,
+} from "../services/cloudData";
 import { Link } from "react-router-dom";
 import { supabase } from "../services/supabase";
 
@@ -25,6 +30,7 @@ export default function CommunityReports() {
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(() => Boolean(supabase));
+  const [submitting, setSubmitting] = useState(false);
   const [signedIn, setSignedIn] = useState<boolean | null>(() => supabase ? null : false);
 
   async function loadReports(search: string) {
@@ -67,15 +73,20 @@ export default function CommunityReports() {
     event.preventDefault();
     setError(null);
     setNotice(null);
+    setSubmitting(true);
     try {
-      await submitCommunityReport({ reportType, indicator, category, description });
-      setNotice("Report submitted. It is labelled unverified until reviewed.");
+      const submission = await submitCommunityReport({ reportType, indicator, category, description });
+      setNotice(submission.alreadyReported
+        ? `You already reported this indicator. It has ${submission.reportCount} community report${submission.reportCount === 1 ? "" : "s"}.`
+        : "Report submitted. It is labelled unverified until reviewed.");
       setIndicator("");
       setCategory("");
       setDescription("");
       await loadReports(query);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Could not submit the report.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -85,6 +96,8 @@ export default function CommunityReports() {
       <p className="mt-2 text-sm text-muted">
         Search reports or share a suspicious indicator. Community reports are allegations, not proof of fraud.
       </p>
+
+      {error && <p role="alert" className="mt-4 text-sm text-risk-high">{error}</p>}
 
       {signedIn ? (
       <form onSubmit={handleSubmit} className="mt-6 grid gap-3 rounded-xl border border-line bg-panel p-5 sm:grid-cols-2">
@@ -107,19 +120,28 @@ export default function CommunityReports() {
           Description
           <textarea required minLength={10} maxLength={2000} rows={3} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Describe what happened. Avoid sharing passwords, OTPs, or private information." className="mt-1.5 w-full rounded-md border border-line bg-panel-2 px-3 py-2 text-text" />
         </label>
-        {error && <p role="alert" className="text-sm text-risk-high sm:col-span-2">{error}</p>}
         {notice && <p role="status" className="text-sm text-brand sm:col-span-2">{notice}</p>}
-        <button className="w-fit rounded-md bg-brand px-4 py-2 text-sm font-semibold text-brand-ink">Submit report</button>
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-fit rounded-md bg-brand px-4 py-2 text-sm font-semibold text-brand-ink disabled:cursor-wait disabled:opacity-60"
+        >
+          {submitting ? "Submitting…" : "Submit report"}
+        </button>
       </form>
       ) : (
         <div className="mt-6 rounded-xl border border-line bg-panel p-5">
           <h2 className="text-base font-semibold text-text">Submit a report</h2>
           <p className="mt-2 text-sm text-muted">
-            Sign in to submit a report. Supabase verifies your account and its database policies restrict report access.
+            {signedIn === null
+              ? "Checking your sign-in status…"
+              : "Sign in to submit a report. Supabase verifies your account and its database policies restrict report access."}
           </p>
-          <Link to="/login" className="mt-4 inline-block rounded-md bg-brand px-4 py-2 text-sm font-semibold text-brand-ink">
-            Sign in
-          </Link>
+          {signedIn === false && supabase && (
+            <Link to="/login" className="mt-4 inline-block rounded-md bg-brand px-4 py-2 text-sm font-semibold text-brand-ink">
+              Sign in
+            </Link>
+          )}
         </div>
       )}
 
@@ -135,8 +157,12 @@ export default function CommunityReports() {
           <article key={report.id} className="rounded-xl border border-line bg-panel p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-medium text-text">{report.indicator}</h2>
-              <span className="rounded border border-risk-medium/30 bg-risk-medium/10 px-2 py-1 text-[10px] font-semibold uppercase text-risk-medium">
-                {report.verification_status}
+              <span className={`rounded border px-2 py-1 text-[10px] font-semibold uppercase ${
+                report.verification_status === "confirmed"
+                  ? "border-risk-low/30 bg-risk-low/10 text-risk-low"
+                  : "border-risk-medium/30 bg-risk-medium/10 text-risk-medium"
+              }`}>
+                {reportStatusLabel(report.verification_status)}
               </span>
             </div>
             <p className="mt-2 text-sm text-muted">{report.description}</p>

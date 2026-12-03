@@ -201,6 +201,7 @@ function buildResult(
     fullInput,
     riskScore: score,
     riskLevel: level,
+    classification: score >= 55 ? "SCAM" : score >= 28 ? "SUSPICIOUS" : "SAFE",
     category,
     indicators: indicators.sort((a, b) => b.weight - a.weight),
     explanation: generateExplanation(indicators, level),
