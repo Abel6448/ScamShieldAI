@@ -28,7 +28,7 @@ The tool never claims certainty — every result is framed as a risk assessment,
 
 ## Features
 
-- **Analyzer** — six input types (Message, Email, Job Offer, Payment Request, Website URL, Other), quick examples, character counting, and an explainable risk report
+- **Analyzer** — one paste box for messages, emails, offers, payment requests, and links; standalone URLs are detected automatically and show a consolidated reputation overview
 - **History** — guest scans use browser `localStorage`; signed-in AI scans can be saved privately in Supabase; view or delete records
 - **Analytics** — total scans, high-risk scans, average score, most common category, and two charts (by category, by risk level), based on real local or signed-in cloud history
 - **Testing** — six predefined regression test cases with expected vs. actual risk level/category and pass/fail status

@@ -46,7 +46,7 @@ URL INPUT → analyzeURL() → structural UrlFinding → scoreUrlFinding()
 
 ## Why the engine is separate from the UI
 
-The brief calls for a "dedicated service/module for analysis rather than putting everything inside UI components." Concretely, no React component in this project touches a regex, a weight, or a scoring formula — every page imports `runAnalysis()` (or, for the URL tab, the same function dispatches internally to `analyzeUrlInput()`) and renders whatever `AnalysisResult` comes back. This means:
+The brief calls for a "dedicated service/module for analysis rather than putting everything inside UI components." Concretely, no React component in this project touches a regex, a weight, or a scoring formula — every page imports `runAnalysis()` and renders whatever `AnalysisResult` comes back. The analyzer uses one input field, automatically routes standalone URLs to URL analysis, and treats other pasted content as a message; URL-bearing messages still receive reputation checks for extracted links. This means:
 
 - The engine can be unit-tested with plain function calls (`scripts/verify.ts`) without rendering any UI.
 - The scoring formula, weights, or indicator list can be tuned without touching a single component.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MessageSquare, Mail, Briefcase, Wallet, Link2, Loader2, Sparkles, FileText } from "lucide-react";
+import { ClipboardPaste, Loader2, Sparkles } from "lucide-react";
 import type { AnalysisResult, InputType } from "../types";
 import { runAnalysis } from "../services/analysisEngine";
 import { AnalysisApiError, analyzeWithAi } from "../services/analysisApi";
@@ -8,40 +8,27 @@ import ResultsPanel from "../components/ResultsPanel";
 import Disclaimer from "../components/Disclaimer";
 import { supabase } from "../services/supabase";
 
-const TABS: { id: InputType; label: string; icon: typeof MessageSquare }[] = [
-  { id: "message", label: "Message", icon: MessageSquare },
-  { id: "email", label: "Email", icon: Mail },
-  { id: "job", label: "Job Offer", icon: Briefcase },
-  { id: "payment", label: "Payment Request", icon: Wallet },
-  { id: "url", label: "Website URL", icon: Link2 },
-  { id: "other", label: "Other", icon: FileText },
-];
-
-const PLACEHOLDERS: Record<InputType, string> = {
-  message: "Paste the suspicious message here...",
-  email: "Paste the suspicious email content here...",
-  job: "Paste the job offer details here...",
-  payment: "Paste the payment / UPI request here...",
-  url: "Paste the suspicious website URL here...",
-  other: "Paste other suspicious content here...",
-};
-
 const MAX_LEN = 6000;
 
+function getInputType(content: string): InputType {
+  const candidate = content.trim().replace(/[.,!?;:)\]}]+$/g, "");
+  if (!candidate || /\s/.test(candidate)) return "message";
+  try {
+    const url = new URL(/^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname.includes(".")
+      ? "url"
+      : "message";
+  } catch {
+    return "message";
+  }
+}
+
 export default function Analyzer() {
-  const [tab, setTab] = useState<InputType>("message");
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [canUseLocalFallback, setCanUseLocalFallback] = useState(false);
-
-  function handleTabChange(next: InputType) {
-    setTab(next);
-    setResult(null);
-    setError(null);
-    setCanUseLocalFallback(false);
-  }
 
   async function handleAnalyze() {
     const trimmed = text.trim();
@@ -52,8 +39,9 @@ export default function Analyzer() {
     setError(null);
     setLoading(true);
     setResult(null);
+    const inputType = getInputType(trimmed);
     try {
-      const analysis = await analyzeWithAi(trimmed, tab);
+      const analysis = await analyzeWithAi(trimmed, inputType);
       setResult(analysis);
       const { data } = await supabase?.auth.getSession() ?? { data: { session: null } };
       if (data.session) analysis.fullInput = "";
@@ -70,7 +58,7 @@ export default function Analyzer() {
   }
 
   function handleLocalFallback() {
-    const analysis = runAnalysis(text.trim(), tab);
+    const analysis = runAnalysis(text.trim(), getInputType(text));
     analysis.analysisMode = "rule-based";
     analysis.provider = "Local deterministic rules";
     setResult(analysis);
@@ -88,9 +76,9 @@ export default function Analyzer() {
 
   return (
     <div className="mx-auto max-w-4xl px-6 py-10 lg:px-14">
-      <h1 className="text-2xl font-semibold text-text">Analyze suspicious content</h1>
+      <h1 className="text-2xl font-semibold text-text">Check anything suspicious</h1>
       <p className="mt-2 text-sm text-muted">
-        Choose the type of content you received, paste it in, and get a full risk breakdown.
+        Paste a message, email, offer, payment request, or link. We’ll identify the content and analyze it for you.
       </p>
       <p className="mt-3 rounded-md border border-line-soft bg-panel-2 px-3 py-2 text-xs leading-relaxed text-faint">
         AI analysis sends submitted content to the configured backend and Groq. Use the local rule-based option if you
@@ -101,30 +89,24 @@ export default function Analyzer() {
         do not guarantee that a URL is safe.
       </p>
 
-      {/* Tabs */}
-      <div className="mt-6 flex flex-wrap gap-2 border-b border-line pb-4">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => handleTabChange(t.id)}
-            className={`flex items-center gap-2 rounded-md px-3.5 py-2 text-sm transition-colors ${
-              tab === t.id ? "bg-brand/10 text-brand" : "text-muted hover:bg-panel-2 hover:text-text"
-            }`}
-          >
-            <t.icon size={14} />
-            {t.label}
-          </button>
-        ))}
-      </div>
-
       {/* Input area */}
-      <div className="mt-6">
+      <div className="mt-6 rounded-xl border border-line bg-panel p-4 sm:p-5">
+        <label htmlFor="suspicious-content" className="mb-3 flex items-center gap-2 text-sm font-medium text-text">
+          <ClipboardPaste size={16} className="text-brand" />
+          Paste the content here
+        </label>
         <textarea
+          id="suspicious-content"
           value={text}
-          onChange={(e) => setText(e.target.value.slice(0, MAX_LEN))}
-          placeholder={PLACEHOLDERS[tab]}
-          rows={tab === "url" ? 2 : 7}
-          className="w-full resize-none rounded-lg border border-line bg-panel px-4 py-3 text-sm leading-relaxed text-text outline-none placeholder:text-faint focus:border-brand/50"
+          onChange={(e) => {
+            setText(e.target.value.slice(0, MAX_LEN));
+            setResult(null);
+            setError(null);
+            setCanUseLocalFallback(false);
+          }}
+          placeholder="Paste any suspicious message, email, job offer, payment request, or website link…"
+          rows={7}
+          className="w-full resize-y rounded-lg border border-line bg-panel-2 px-4 py-3 text-sm leading-relaxed text-text outline-none placeholder:text-faint focus:border-brand/50"
         />
         <div className="mt-1.5 flex items-center justify-between">
           <span className="font-mono text-[11px] text-faint">

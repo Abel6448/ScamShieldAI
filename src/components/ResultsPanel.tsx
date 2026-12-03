@@ -13,6 +13,12 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
   const [comment, setComment] = useState("");
   const [commentSaved, setCommentSaved] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const totalUrlEngines = result.urlReputation?.reduce((total, item) => item.stats
+    ? total + item.stats.harmless + item.stats.malicious + item.stats.suspicious + item.stats.undetected + item.stats.timeout
+    : total, 0) ?? 0;
+  const flaggedUrlEngines = result.urlReputation?.reduce((total, item) => item.stats
+    ? total + item.stats.malicious + item.stats.suspicious
+    : total, 0) ?? 0;
 
   function toggle(item: string) {
     setChecked((prev) => {
@@ -61,50 +67,122 @@ export default function ResultsPanel({ result }: { result: AnalysisResult }) {
 
   return (
     <div className="space-y-6">
-      {/* Score header */}
-      <div className="flex flex-col items-center gap-6 rounded-xl border border-line bg-panel p-6 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-6">
-          <RiskGauge score={result.riskScore} level={result.riskLevel} size={140} />
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Scam Risk Score</p>
-            <div className="mt-1.5">
-              <RiskBadge level={result.riskLevel} className="text-sm" />
-            </div>
-            <p className="mt-2 text-sm text-muted">{result.category}</p>
-          </div>
-        </div>
-        {result.analysisMode && (
-          <p className="text-xs text-muted">
-            Analysis method:{" "}
-            <span className={result.analysisMode === "ai" ? "font-semibold text-brand" : "font-semibold text-risk-medium"}>
-              {result.analysisMode === "ai" ? "AI-assisted (Groq)" : "Local rule-based fallback"}
+      {result.urlFinding ? (
+        <section className="overflow-hidden rounded-xl border border-line bg-panel">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-2 px-5 py-3">
+            <p className="text-xs font-medium text-text">
+              URL report <span className="text-faint">·</span> {new Date(result.createdAt).toLocaleString()}
+            </p>
+            <span className="rounded border border-line px-2 py-1 font-mono text-[10px] uppercase tracking-wide text-muted">
+              {result.analysisMode === "ai" ? "AI-assisted" : "Local analysis"}
             </span>
-            {result.classification && <> · Classification: <strong>{result.classification}</strong></>}
-          </p>
-        )}
-        {result.cloudHistorySaved === false && (
-          <p role="status" className="text-xs text-risk-medium">
-            The analysis succeeded, but cloud history could not be saved. You can still view it in this browser's history.
-          </p>
-        )}
-
-        {result.summary && (
-          <div className="rounded-xl border border-line bg-panel p-5">
-            <h3 className="text-sm font-semibold text-text">Summary</h3>
-            <p className="mt-2 text-sm leading-relaxed text-muted">{result.summary}</p>
           </div>
-        )}
-        <div className="flex gap-6 text-center sm:text-right">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Confidence</p>
-            <p className="mt-1 text-sm font-medium text-text">{result.confidence}</p>
+          <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(260px,0.85fr)]">
+            <div className="flex min-w-0 items-center gap-5">
+              <RiskGauge score={result.riskScore} level={result.riskLevel} size={112} />
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase tracking-wide text-faint">Scam risk overview</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <RiskBadge level={result.riskLevel} />
+                  <span className="text-xs text-muted">{result.category}</span>
+                </div>
+                <p className="mt-3 break-all font-mono text-sm text-text">{result.urlFinding.url}</p>
+                <p className="mt-1 break-all text-xs text-brand">{result.urlFinding.domain}</p>
+              </div>
+            </div>
+            <div className="grid content-center gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
+                <p className="text-[10px] uppercase tracking-wide text-faint">VirusTotal detections</p>
+                {totalUrlEngines > 0 ? (
+                  <p className={`mt-1 font-mono-num text-xl font-semibold ${flaggedUrlEngines > 0 ? "text-risk-high" : "text-risk-low"}`}>
+                    {flaggedUrlEngines}<span className="text-sm font-normal text-muted"> / {totalUrlEngines}</span>
+                  </p>
+                ) : (
+                  <p className="mt-1 text-sm font-medium text-muted">No completed report</p>
+                )}
+                <p className="mt-1 text-[11px] text-faint">malicious or suspicious engines</p>
+              </div>
+              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
+                <p className="text-[10px] uppercase tracking-wide text-faint">URLhaus</p>
+                <p className={`mt-1 text-sm font-semibold ${
+                  result.urlThreat?.status === "known_malicious" ? "text-risk-critical"
+                    : result.urlThreat?.status === "no_known_threat" ? "text-risk-low"
+                      : "text-risk-medium"
+                }`}>
+                  {result.urlThreat?.status === "known_malicious" ? "Threat found"
+                    : result.urlThreat?.status === "no_known_threat" ? "No known threat"
+                      : result.urlThreat?.status === "not_configured" ? "Not configured"
+                      : "Unavailable"}
+                </p>
+                <p className="mt-1 text-[11px] text-faint">independent threat lookup</p>
+              </div>
+              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
+                <p className="text-[10px] uppercase tracking-wide text-faint">Connection</p>
+                <p className={`mt-1 text-sm font-medium ${result.urlFinding.protocol === "https" ? "text-risk-low" : "text-risk-high"}`}>
+                  {result.urlFinding.protocol.toUpperCase()}
+                </p>
+              </div>
+              <div className="rounded-lg border border-line-soft bg-panel-2 p-3">
+                <p className="text-[10px] uppercase tracking-wide text-faint">Confidence</p>
+                <p className="mt-1 text-sm font-medium text-text">{result.confidence}</p>
+              </div>
+            </div>
           </div>
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Indicators</p>
-            <p className="mt-1 text-sm font-medium text-text">{result.indicators.length} found</p>
+          {result.summary && (
+            <div className="border-t border-line px-5 py-4">
+              <h3 className="text-xs font-semibold text-text">Summary</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted">{result.summary}</p>
+            </div>
+          )}
+          <p className="border-t border-line-soft px-5 py-2.5 text-[11px] leading-relaxed text-faint">
+            Aggregated reputation is a signal, not a guarantee. A clean or unavailable result does not prove a link is safe.
+          </p>
+        </section>
+      ) : (
+        <div className="flex flex-col items-center gap-6 rounded-xl border border-line bg-panel p-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-6">
+            <RiskGauge score={result.riskScore} level={result.riskLevel} size={140} />
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Scam Risk Score</p>
+              <div className="mt-1.5">
+                <RiskBadge level={result.riskLevel} className="text-sm" />
+              </div>
+              <p className="mt-2 text-sm text-muted">{result.category}</p>
+            </div>
+          </div>
+          <div className="flex gap-6 text-center sm:text-right">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Confidence</p>
+              <p className="mt-1 text-sm font-medium text-text">{result.confidence}</p>
+            </div>
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-wide text-faint">Indicators</p>
+              <p className="mt-1 text-sm font-medium text-text">{result.indicators.length} found</p>
+            </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {result.analysisMode && !result.urlFinding && (
+        <p className="text-xs text-muted">
+          Analysis method:{" "}
+          <span className={result.analysisMode === "ai" ? "font-semibold text-brand" : "font-semibold text-risk-medium"}>
+            {result.analysisMode === "ai" ? "AI-assisted (Groq)" : "Local rule-based fallback"}
+          </span>
+          {result.classification && <> · Classification: <strong>{result.classification}</strong></>}
+        </p>
+      )}
+      {result.cloudHistorySaved === false && (
+        <p role="status" className="text-xs text-risk-medium">
+          The analysis succeeded, but cloud history could not be saved. You can still view it in this browser's history.
+        </p>
+      )}
+      {result.summary && !result.urlFinding && (
+        <div className="rounded-xl border border-line bg-panel p-5">
+          <h3 className="text-sm font-semibold text-text">Summary</h3>
+          <p className="mt-2 text-sm leading-relaxed text-muted">{result.summary}</p>
+        </div>
+      )}
 
       {/* URL structural findings */}
       {result.urlFinding && (
